@@ -1,0 +1,83 @@
+# Detection Slice 7: rules, correlation, and uncalibrated risk scoring.
+# Scores are not ransomware verdicts. Prevention is not executed.
+detection:
+  entropy:
+    high_threshold: 7.2
+    min_samples: 3
+    require_file_activity: true
+  scoring:
+    min_risk: 0
+    max_risk: 100
+    scoring_version: risk-v1
+  rules:
+    high_entropy:
+      enabled: true
+      points: 18
+      severity: medium
+    high_rename:
+      enabled: true
+      rename_rate_per_sec: 2.0
+      rename_count: 8
+      points: 16
+      severity: medium
+    high_write:
+      enabled: true
+      write_bytes_per_sec: 1048576
+      points: 14
+      severity: medium
+    unusual_process:
+      enabled: true
+      cpu_max: 80.0
+      process_creation_count: 10
+      unique_pid_count: 8
+      file_handles_max: 500
+      points: 16
+      severity: medium
+    unusual_network:
+      enabled: true
+      connection_count: 40
+      unique_remote_endpoint_count: 15
+      points: 14
+      severity: medium
+  correlation:
+    plane_active_min: 0.01
+    plane_bonuses:
+      1: 0
+      2: 12
+      3: 22
+      4: 30
+  ml:
+    feature_schema_version: "fv1"
+    plane_threshold: 0.5
+    rf_weight: 20.0
+    xgb_weight: 20.0
+    training:
+      test_size: 0.3
+      random_seed: 42
+      min_rows: 8
+      artifact_dir: data/models
+      random_forest:
+        n_estimators: 64
+        max_depth: 6
+        min_samples_leaf: 1
+        class_weight: balanced
+      xgboost:
+        n_estimators: 64
+        max_depth: 4
+        learning_rate: 0.1
+        subsample: 1.0
+        colsample_bytree: 1.0
+  confidence:
+    per_triggered_rule: 0.12
+    per_active_plane: 0.18
+    ml_present_bonus: 0.10
+    missing_feature_penalty: 0.08
+    empty_window: 0.0
+    min_value: 0.0
+    max_value: 1.0
+  advisory_actions:
+    none: log_only
+    filesystem: review_file_activity
+    host: investigate_process
+    network: review_network_activity
+    multi_plane: consider_host_containment

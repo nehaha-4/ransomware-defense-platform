@@ -1,0 +1,25 @@
+monitoring:
+  host_id: ""
+  filesystem:
+    enabled: true
+    recursive: true
+    watch_paths:
+      - 'C:\Users\Admin\Desktop'
+      - 'C:\Users\Admin\Documents'
+      - 'C:\Users\Admin\Downloads'
+      - 'C:\Users\Admin\Pictures'
+      - 'C:\Users\Admin\Videos'
+      - 'C:\Users\Admin\Music'
+      - 'D:\Desktop\ransomware-final\data\watch'
+    entropy_chunk_size: 65536
+  host:
+    enabled: true
+    sample_interval_seconds: 10.0
+    cpu_interval_seconds: 0.0
+  network:
+    enabled: true
+    sample_interval_seconds: 10.0
+    packet_capture_enabled: true
+    packet_rate_threshold: 1000
+    port_sweep_threshold: 20
+    packet_window_seconds: 10

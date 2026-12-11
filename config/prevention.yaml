@@ -1,0 +1,53 @@
+# Slice 8 response policy. Defaults fail closed: dry-run, no automatic enforcement.
+prevention:
+  dry_run: true
+  allow_enforce: false
+  automatic_enforcement: false
+  authorization_required: true
+  thresholds:
+    medium: 25
+    high: 50
+    critical: 75
+  allowed_actions:
+    - log_only
+    - investigate_process
+    - review_file_activity
+    - collect_additional_evidence
+    - isolate_host
+    - terminate_process
+    - quarantine_file
+  enabled_enforcement_actions: []
+  protected_process_names:
+    - systemd
+    - init
+    - sshd
+    - kernel
+    - kthreadd
+    - launchd
+  protected_pids:
+    - 1
+  protected_paths:
+    - /
+    - /bin
+    - /boot
+    - /dev
+    - /etc
+    - /lib
+    - /lib64
+    - /proc
+    - /root
+    - /sbin
+    - /sys
+    - /usr
+    - /var
+  quarantine_dir: data/quarantine
+  audit_stream: response.events
+  # Automated response center. Bands stay on the 0-100 evidence index from risk-v1.
+  # Low 0-24, medium 25-49, high 50-74, critical 75-100 with the thresholds above.
+  popup_min_risk: 50
+  # Real firewall edits stay off unless dry_run is false, this flag is true,
+  # and block_network is listed in enabled_enforcement_actions.
+  firewall_real_mode: false
+  recovery_dir: data/recovery
+  max_recovery_bytes: 33554432
+  max_block_targets: 1

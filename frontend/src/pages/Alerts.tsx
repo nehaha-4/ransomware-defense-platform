@@ -1,0 +1,165 @@
+import React, { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { useAlerts, type OperatorAlert } from '../alerts/AlertContext'
+import { ALERT_STYLE } from '../components/AlertToasts'
+import ChartCard, { ChartEmpty } from '../components/charts/ChartCard'
+import { axisProps, CHART, SEVERITY_COLOR, tooltipProps } from '../components/charts/theme'
+import Icon from '../components/Icon'
+import PageHeader from '../components/PageHeader'
+import StatusCard from '../components/StatusCard'
+import { useRole } from '../lib/role'
+import { usePreferences } from '../lib/preferences'
+import PageGuide from '../components/PageGuide'
+
+const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const
+const HOUR = 3_600_000
+
+export function buildAlertTimeline(alerts: OperatorAlert[], now = Date.now(), hours = 12) {
+  const end = Math.floor(now / HOUR) * HOUR
+  const buckets = Array.from({ length: hours }, (_, index) => {
+    const start = end - (hours - 1 - index) * HOUR
+    return { start, label: `${String(new Date(start).getHours()).padStart(2, '0')}:00`, critical: 0, high: 0, medium: 0, low: 0, info: 0 }
+  })
+  for (const alert of alerts) {
+    const ts = Date.parse(alert.createdAt)
+    if (!Number.isFinite(ts) || ts < buckets[0].start || ts >= end + HOUR) continue
+    buckets[Math.floor((ts - buckets[0].start) / HOUR)][alert.severity] += 1
+  }
+  return buckets
+}
+
+function csvEscape(value: unknown): string {
+  const text = value == null ? '' : String(value)
+  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+
+function exportCsv(alerts: OperatorAlert[]) {
+  const header = ['created_at', 'severity', 'kind', 'title', 'message', 'risk', 'host', 'risk_event_id', 'acknowledged', 'acknowledged_at', 'demo']
+  const rows = alerts.map(a => [a.createdAt, a.severity, a.kind, a.title, a.message, a.risk, a.hostId, a.riskEventId, a.acknowledged, a.acknowledgedAt, a.demo === true])
+  const csv = [header, ...rows].map(row => row.map(csvEscape).join(',')).join('\n')
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `rdp-alerts-${new Date().toISOString().slice(0, 19).replace(/:/g, '')}.csv`
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+export default function Alerts() {
+  const role = useRole()
+  const { alerts, unreadCount, acknowledge, acknowledgeAll, clearHistory, raiseTestAlert, lastCheck } = useAlerts()
+  const { alertThreshold } = usePreferences()
+  const [severity, setSeverity] = useState<string>('all')
+  const [state, setState] = useState<'all' | 'open' | 'acknowledged'>('all')
+  const [query, setQuery] = useState('')
+
+  const filtered = useMemo(() => alerts.filter(alert =>
+    (severity === 'all' || alert.severity === severity)
+    && (state === 'all' || (state === 'open' ? !alert.acknowledged : alert.acknowledged))
+    && (!query || `${alert.title} ${alert.message} ${alert.hostId ?? ''}`.toLowerCase().includes(query.toLowerCase()))
+  ), [alerts, severity, state, query])
+
+  const timeline = useMemo(() => buildAlertTimeline(alerts), [alerts])
+  const last24h = alerts.filter(alert => Date.now() - Date.parse(alert.createdAt) < 24 * HOUR)
+  const criticalOpen = alerts.filter(alert => alert.severity === 'critical' && !alert.acknowledged).length
+  const acked = alerts.filter(alert => alert.acknowledged && alert.acknowledgedAt)
+  const meanAckMinutes = acked.length
+    ? Math.round(acked.reduce((sum, alert) => sum + (Date.parse(alert.acknowledgedAt!) - Date.parse(alert.createdAt)), 0) / acked.length / 60000)
+    : null
+
+  return (
+    <div>
+      <PageHeader
+        title="Alert Center"
+        subtitle={<>Operator alerts raised for new findings with risk ≥ {alertThreshold} and for API connectivity changes. {lastCheck ? `Last check ${new Date(lastCheck).toLocaleTimeString()}.` : ''}</>}
+        actions={<>
+          {role === 'admin' ? <button className="btn" onClick={raiseTestAlert}><Icon name="bell" /> Send test alert</button> : null}
+          <button className="btn" onClick={() => exportCsv(filtered)} disabled={filtered.length === 0}><Icon name="download" /> Export CSV</button>
+          <button className="btn btn-primary" onClick={acknowledgeAll} disabled={unreadCount === 0}><Icon name="check" /> Acknowledge all</button>
+        </>}
+      />
+      <PageGuide page="alerts" />
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatusCard title="Open alerts" accent={unreadCount ? SEVERITY_COLOR.high : undefined}>{unreadCount}</StatusCard>
+        <StatusCard title="Open critical" accent={criticalOpen ? SEVERITY_COLOR.critical : undefined}>{criticalOpen}</StatusCard>
+        <StatusCard title="Alerts · last 24h">{last24h.length}</StatusCard>
+        <StatusCard title="Mean time to acknowledge" hint="Across acknowledged alerts">{meanAckMinutes == null ? '—' : `${meanAckMinutes} min`}</StatusCard>
+      </div>
+
+      <div className="mt-4">
+        <ChartCard title="Alert volume" subtitle="Alerts raised per hour by severity · last 12 hours">
+          {timeline.some(bucket => SEVERITIES.some(sev => bucket[sev] > 0)) ? (
+            <div className="h-56">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={timeline} margin={{ top: 8, right: 12, bottom: 0, left: -18 }} barCategoryGap="25%">
+                  <CartesianGrid stroke={CHART.grid} strokeDasharray="2 4" vertical={false} />
+                  <XAxis dataKey="label" {...axisProps} />
+                  <YAxis allowDecimals={false} {...axisProps} />
+                  <Tooltip {...tooltipProps} cursor={{ fill: 'rgb(255 255 255 / 0.04)' }} />
+                  <Legend formatter={(value) => <span style={{ color: CHART.text }}>{value}</span>} verticalAlign="top" align="right" height={24} iconType="square" wrapperStyle={{ fontSize: 12 }} />
+                  {[...SEVERITIES].reverse().map((sev, index) => (
+                    <Bar key={sev} dataKey={sev} name={sev.toUpperCase()} stackId="a" fill={SEVERITY_COLOR[sev]} stroke={CHART.surface} strokeWidth={1}
+                      radius={index === SEVERITIES.length - 1 ? [4, 4, 0, 0] : 0} />
+                  ))}
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : <ChartEmpty>No alerts in the last 12 hours.</ChartEmpty>}
+        </ChartCard>
+      </div>
+
+      <section className="card mt-4 p-4">
+        <div className="flex flex-wrap items-center gap-2 mb-3">
+          <select className="input" value={severity} onChange={event => setSeverity(event.target.value)} aria-label="Severity filter">
+            <option value="all">All severities</option>
+            {SEVERITIES.map(sev => <option key={sev} value={sev}>{sev.toUpperCase()}</option>)}
+          </select>
+          <select className="input" value={state} onChange={event => setState(event.target.value as typeof state)} aria-label="Status filter">
+            <option value="all">All statuses</option>
+            <option value="open">Open</option>
+            <option value="acknowledged">Acknowledged</option>
+          </select>
+          <input className="input flex-1 min-w-[12rem]" placeholder="Search title, host or message" value={query} onChange={event => setQuery(event.target.value)} />
+          {role === 'admin' ? <button className="btn btn-danger" onClick={() => { if (window.confirm('Clear the alert history in this browser?')) clearHistory() }} disabled={alerts.length === 0}>Clear history</button> : null}
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="text-gray-400 text-left">
+              <tr><th className="py-2 pr-3">Raised</th><th className="py-2 pr-3">Severity</th><th className="py-2 pr-3">Alert</th><th className="py-2 pr-3">Host</th><th className="py-2 pr-3">Risk</th><th className="py-2 pr-3">Status</th><th className="py-2"></th></tr>
+            </thead>
+            <tbody>
+              {filtered.map(alert => {
+                const style = ALERT_STYLE[alert.severity] ?? ALERT_STYLE.info
+                return (
+                  <tr key={alert.id} className="border-t border-gray-800 align-top">
+                    <td className="py-2.5 pr-3 whitespace-nowrap text-gray-300">{new Date(alert.createdAt).toLocaleString()}</td>
+                    <td className="py-2.5 pr-3"><span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${style.chip}`}>{alert.severity.toUpperCase()}</span></td>
+                    <td className="py-2.5 pr-3 max-w-xl">
+                      <div className="font-medium text-gray-100">{alert.title}{alert.demo ? <span className="ml-2 text-[10px] text-amber-300">DEMO</span> : null}</div>
+                      <div className="text-xs text-gray-400 mt-0.5">{alert.message}</div>
+                    </td>
+                    <td className="py-2.5 pr-3 text-gray-300">{alert.hostId ?? '—'}</td>
+                    <td className="py-2.5 pr-3 tabular-nums">{alert.risk ?? '—'}</td>
+                    <td className="py-2.5 pr-3">{alert.acknowledged ? <span className="text-emerald-300 text-xs">Acknowledged</span> : <span className="text-amber-300 text-xs font-semibold">Open</span>}</td>
+                    <td className="py-2.5 whitespace-nowrap text-xs">
+                      {!alert.acknowledged ? <button className="text-sky-300 hover:underline mr-3" onClick={() => acknowledge(alert.id)}>Acknowledge</button> : null}
+                      {alert.riskEventId && !alert.demo ? <Link className="text-sky-300 hover:underline" to={`/detection/${alert.riskEventId}`}>Investigate</Link> : null}
+                    </td>
+                  </tr>
+                )
+              })}
+              {filtered.length === 0 ? (
+                <tr><td colSpan={7} className="py-10 text-center text-gray-400">
+                  {alerts.length === 0 ? 'No alerts yet. Alerts appear when a new finding reaches your threshold, or use "Send test alert".' : 'No alerts match these filters.'}
+                </td></tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-xs text-gray-500 mt-3">Alerts are notifications only. They never start a response action; response policy is governed by <code>config/prevention.yaml</code>. Alert history is kept in this browser.</p>
+      </section>
+    </div>
+  )
+}

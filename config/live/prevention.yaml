@@ -1,0 +1,44 @@
+# Slice 8 response policy. Defaults fail closed: dry-run, no automatic enforcement.
+prevention:
+  dry_run: true
+  allow_enforce: false
+  automatic_enforcement: false
+  authorization_required: true
+  thresholds:
+    medium: 25
+    high: 50
+    critical: 75
+  allowed_actions:
+    - log_only
+    - investigate_process
+    - review_file_activity
+    - collect_additional_evidence
+    - isolate_host
+    - terminate_process
+    - quarantine_file
+  enabled_enforcement_actions: []
+  protected_process_names:
+    - systemd
+    - init
+    - sshd
+    - kernel
+    - kthreadd
+    - launchd
+  protected_pids:
+    - 1
+  protected_paths:
+    - /
+    - /bin
+    - /boot
+    - /dev
+    - /etc
+    - /lib
+    - /lib64
+    - /proc
+    - /root
+    - /sbin
+    - /sys
+    - /usr
+    - /var
+  quarantine_dir: data/quarantine
+  audit_stream: response.events

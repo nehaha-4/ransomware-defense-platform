@@ -1,0 +1,64 @@
+RANSOMWARE DEFENSE PLATFORM v2.6 - HOW TO RUN (WINDOWS)
+
+1. Install Python 3.12 from https://www.python.org/downloads/
+   On the first installer screen tick "Add python.exe to PATH".
+2. Double-click start.bat in this folder.
+   The first run needs internet for a few minutes. Later runs take seconds.
+3. The browser opens http://127.0.0.1:8000 by itself.
+   Keep the black window open. Closing it stops the platform.
+4. Sign in:
+     Administrator view:  admin   / Admin@123
+     User view:           analyst / User@123
+
+SHOW A LIVE DETECTION
+- Live Scanner page: drag any file onto the drop zone to get a risk score,
+  or click a test-file button (e.g. "Encrypted file") if you have none.
+- Or copy files into the data\watch folder; they are checked every few seconds.
+- Or, as admin, click "Run safe attack simulation" on Live Scanner.
+  It only creates harmless test files and "Clean up" removes them.
+
+LIVE PROTECTION (NEW IN v2.2)
+- Your Desktop, Documents and Downloads folders are watched live.
+  Threat Detection shows every file checked, its risk and what was done.
+- Admin: the Live Protection page shows each threat and the system's own
+  decision (quarantined, held for review, monitoring, released) with the
+  reasons. Use Hold, Release & restore, Quarantine, Delete or Stop process.
+- Try it: save a file named test.txt.locked with random content, or a text
+  file HOW_TO_DECRYPT.txt that mentions bitcoin, into Documents.
+- Packet capture: install Npcap from npcap.com and run start.bat as
+  administrator (right-click > Run as administrator).
+
+NEW IN v2.6
+- Demo data now looks realistic (mostly LOW/MEDIUM). "Switch to live" button
+  next to the DEMO DATA badge turns sample data off in one click.
+- Admin and User portals look clearly different (role banner on every page).
+- Audit Logs table fits the screen; alerts are smaller and hide themselves.
+
+NEW IN v2.5
+- Threat Detection: the "Risk events" table now fits neatly on the screen
+  (readable times, short process IDs, short response with full details in
+  the "Why?" panel when you click a row).
+
+NEW IN v2.4
+- The Dashboard opens almost instantly, even with big folders. On the very
+  first start the platform checks your folders in the background for about
+  a minute; the pages stay fast while it does.
+
+NEW IN v2.3
+- ML Model page: a trained model checks every file next to the rules
+  (99.3% accurate on test files). Its opinion shows on Live Scanner too.
+- Backup & Recovery (admin): clean copies of your watched files. After an
+  attack press "Recover all affected files" to put the originals back.
+- Settings > Phone and e-mail alerts (admin): add a Telegram bot or Gmail
+  app password and press "Save and send test". Off until you fill it in.
+- PDF reports: "Download incident report (PDF)" on Response & Prevention,
+  and "Security report (PDF)" on the Dashboard.
+- Graphs show recent history as soon as you open them.
+
+NEGOTIATION TRAINING
+- Negotiation Simulator: pick a scenario (library, random, live incident,
+  or "Create from my idea"), press Start, and reply in the box or click a
+  suggested reply. Replies are instant. "End and debrief" gives your grade.
+
+You do NOT need to start a separate backend or frontend, Node.js,
+PostgreSQL, Redis or Docker. Full details are in README.md.

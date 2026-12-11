@@ -1,0 +1,72 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rdp"
+version = "2.6.0"
+description = "AI-assisted ransomware detection and prevention platform"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi==0.115.6",
+    "uvicorn[standard]==0.34.0",
+    "pydantic==2.10.4",
+    "pydantic-settings==2.7.0",
+    "sqlalchemy==2.0.36",
+    "alembic==1.14.0",
+    "psycopg[binary]==3.2.3",
+    "redis==5.2.1",
+    "pyyaml==6.0.2",
+    "python-dotenv==1.0.1",
+    "watchdog==6.0.0",
+    "psutil==6.1.1",
+    "numpy==2.2.2",
+    "pandas==2.2.3",
+    "scikit-learn==1.6.1",
+    "xgboost==2.1.4",
+    "joblib==1.4.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx==0.28.1",
+    "pytest==8.3.4",
+    "pytest-asyncio==0.25.2",
+    "fakeredis==2.26.2",
+]
+packet-capture = [
+    "scapy==2.6.1",
+]
+
+[tool.setuptools]
+packages = [
+    "rdp_common",
+    "rdp_common.schemas",
+    "engine",
+    "engine.monitoring",
+    "engine.monitoring.fs",
+    "engine.monitoring.host",
+    "engine.monitoring.net",
+    "engine.forensics",
+    "engine.features",
+    "engine.ml",
+    "engine.ml.train",
+    "engine.detection",
+    "engine.response",
+    "services",
+    "services.api",
+    "services.api.app",
+    "services.api.app.db",
+    "services.api.app.negotiation",
+]
+
+[tool.setuptools.package-dir]
+rdp_common = "packages/rdp_common"
+engine = "engine"
+services = "services"
+
+[tool.pytest.ini_options]
+pythonpath = [".", "packages"]
+testpaths = ["tests"]
+asyncio_mode = "auto"

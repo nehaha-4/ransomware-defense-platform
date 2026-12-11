@@ -1,0 +1,18 @@
+# Runtime + test extras for this foundation slice.
+# Prefer: pip install -e ".[dev]"
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+pydantic-settings==2.7.0
+sqlalchemy==2.0.36
+alembic==1.14.0
+psycopg[binary]==3.2.3
+redis==5.2.1
+pyyaml==6.0.2
+python-dotenv==1.0.1
+watchdog==6.0.0
+psutil==6.1.1
+httpx==0.28.1
+pytest==8.3.4
+pytest-asyncio==0.25.2
+fakeredis==2.26.2

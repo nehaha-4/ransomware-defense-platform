@@ -1,0 +1,2 @@
+/* Replaced in v2.6: this old dashboard bundle only sends the browser to the new version. */
+(function(){try{var u=new URL(location.href);if(u.searchParams.get('v')!=='26'){u.searchParams.set('v','26');location.replace(u.toString());}else{document.body.innerHTML='<p style="font-family:sans-serif;color:#ddd;background:#111;padding:2rem">A newer dashboard is installed. Close this tab, restart start.bat and press Ctrl+F5.</p>';}}catch(e){location.reload();}})();

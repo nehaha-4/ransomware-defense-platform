@@ -1,0 +1,922 @@
+"""Real-time protection for folders on this PC (standalone mode).
+
+* A ``watchdog`` observer watches the configured folders (by default Desktop,
+  Documents and Downloads of the signed-in Windows user) recursively. Every
+  file that is created, changed or renamed is scanned within about a second
+  (entropy, file signature, ransomware extensions, ransom-note names and
+  wording) and appears in the live feed.
+* Every observation is stored (File Entropy page); suspicious files become risk
+  events, operator alerts and response cases through the same pipeline as the
+  watch folder. Five or more encrypted-looking writes within two minutes add a
+  mass-encryption burst signal.
+* A process sampler measures per-process disk writes every two seconds so a
+  suspicious file can be attributed to the process that most likely wrote it
+  (open handle first, otherwise the busiest writer). The PID and creation time
+  are stored so a confirmed containment can stop exactly that process.
+* The sampler also checks new processes for classic ransomware preparation
+  commands (deleting shadow copies or backups, disabling recovery or Defender).
+
+Nothing here modifies files. Quarantine happens only when an administrator
+confirms containment (see protection.py).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import queue
+import re
+import threading
+import time
+from collections import deque
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import psutil
+
+logger = logging.getLogger("rdp.live")
+
+FEED_SIZE = 500
+BASELINE_FILES = 300
+# Background scans pause briefly between files so the web server always answers quickly.
+BACKGROUND_PAUSE_SECONDS = 0.01
+BASELINE_DELAY_SECONDS = 3.0
+DEBOUNCE_SECONDS = 1.0
+BURST_WINDOW_SECONDS = 120
+BURST_MIN_FILES = 5
+MAX_LIVE_BYTES = 1024 * 1024 * 1024
+IGNORED_NAMES = {"desktop.ini", "thumbs.db", ".ds_store", ".gitkeep"}
+IGNORED_SUFFIXES = (".tmp", ".crdownload", ".part", ".partial", ".download", ".swp", ".lock", ".lnk", "~")
+IGNORED_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "appdata", "$recycle.bin", ".cache", ".trash"}
+SYSTEM_ROOTS = [
+    "c:/windows", "c:/program files", "c:/program files (x86)", "c:/programdata",
+    "/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/sbin", "/sys", "/usr", "/var",
+    "/system", "/library",
+]
+PROTECTED_PROCESS_NAMES = {
+    "system", "system idle process", "registry", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe",
+    "services.exe", "lsass.exe", "svchost.exe", "explorer.exe", "dwm.exe", "fontdrvhost.exe", "msmpeng.exe",
+    "searchindexer.exe", "onedrive.exe", "systemd", "init", "kthreadd", "launchd", "sshd", "kernel_task",
+}
+
+# Commands that ransomware runs before encrypting, to stop victims from recovering.
+SUSPICIOUS_COMMANDS: list[tuple[re.Pattern[str], str, str, int]] = [
+    (re.compile(r"vssadmin(\.exe)?\s+delete\s+shadows", re.I), "backup_destruction_command", "Deletes Volume Shadow Copies (Windows restore points)", 70),
+    (re.compile(r"wmic(\.exe)?\s+shadowcopy\s+delete", re.I), "backup_destruction_command", "Deletes shadow copies through WMIC", 70),
+    (re.compile(r"win32_shadowcopy.*(delete|remove)|(delete|remove).*win32_shadowcopy", re.I), "backup_destruction_command", "Deletes shadow copies through PowerShell", 70),
+    (re.compile(r"wbadmin(\.exe)?\s+delete\s+(catalog|systemstatebackup|backup)", re.I), "backup_destruction_command", "Deletes the Windows Backup catalog", 65),
+    (re.compile(r"bcdedit(\.exe)?.*recoveryenabled\s+(no|off)", re.I), "recovery_disabled_command", "Disables Windows automatic recovery", 55),
+    (re.compile(r"bcdedit(\.exe)?.*bootstatuspolicy\s+ignoreallfailures", re.I), "recovery_disabled_command", "Hides boot failures to stop recovery mode", 50),
+    (re.compile(r"set-mppreference.*-disable(realtimemonitoring|behaviormonitoring|ioavprotection)\s+\$?true", re.I), "defense_evasion_command", "Turns off Microsoft Defender protection", 60),
+    (re.compile(r"(net(\.exe)?|sc(\.exe)?)\s+stop\s+\"?(vss|sql\w*|veeam\w*|backup\w*|msexchange\w*)", re.I), "service_stop_command", "Stops backup or database services before encryption", 40),
+    (re.compile(r"cipher(\.exe)?\s+/w", re.I), "free_space_wipe_command", "Wipes free disk space so deleted files cannot be recovered", 40),
+]
+
+
+def _data_dir() -> Path:
+    configured = os.environ.get("RDP_DATA_DIR")
+    return Path(configured) if configured else Path(__file__).resolve().parents[3] / "data"
+
+
+def _config_file() -> Path:
+    return _data_dir() / "monitoring.json"
+
+
+def default_folders() -> list[str]:
+    home = Path.home()
+    candidates = [home / "Desktop", home / "Documents", home / "Downloads",
+                  home / "OneDrive" / "Desktop", home / "OneDrive" / "Documents"]
+    seen: list[str] = []
+    for item in candidates:
+        try:
+            if item.is_dir() and str(item.resolve()) not in seen:
+                seen.append(str(item.resolve()))
+        except OSError:
+            continue
+    return seen
+
+
+def _norm(path: str | Path) -> str:
+    return str(path).replace("\\", "/").rstrip("/").lower()
+
+
+def validate_folder(raw: str) -> tuple[str | None, str | None]:
+    """Return (resolved path, None) or (None, reason)."""
+    text = raw.strip().strip('"')
+    if not text:
+        return None, "Empty path."
+    path = Path(os.path.expandvars(os.path.expanduser(text)))
+    if not path.is_absolute():
+        return None, f"{text}: use a full path such as C:\\Users\\you\\Documents."
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return None, f"{text}: cannot be resolved."
+    if not resolved.is_dir():
+        return None, f"{text}: folder does not exist."
+    if len(resolved.parts) <= 1:
+        return None, f"{text}: a whole drive is too broad. Pick a folder."
+    norm = _norm(resolved)
+    for root in SYSTEM_ROOTS:
+        if norm == root or norm.startswith(root + "/"):
+            return None, f"{text}: system folders are not monitored."
+    return str(resolved), None
+
+
+def load_config() -> dict[str, Any]:
+    try:
+        data = json.loads(_config_file().read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("folders"), list):
+            return {"folders": [str(f) for f in data["folders"]], "enabled": bool(data.get("enabled", True))}
+    except (OSError, ValueError):
+        pass
+    return {"folders": default_folders(), "enabled": True}
+
+
+def save_config(config: dict[str, Any]) -> None:
+    path = _config_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+
+
+def file_condition(risk: int) -> str:
+    """Plain-language verdict used by the Audit Logs: safe / suspicious / ransomware."""
+    return "ransomware" if risk >= 75 else "suspicious" if risk >= 25 else "safe"
+
+
+class FileCheckLog:
+    """Every file the protection engine checked, kept in data/file_checks.jsonl (newest 5,000).
+
+    Unlike the in-memory live feed this survives a restart, so the Audit Logs can
+    show the full history of real file checks on this PC with each file's condition.
+    """
+
+    KEEP = 5000
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._items: deque[dict[str, Any]] | None = None
+        self._pending: list[dict[str, Any]] = []
+        self._saved = 0.0
+
+    def _file(self) -> Path:
+        return _data_dir() / "file_checks.jsonl"
+
+    def _load(self) -> deque[dict[str, Any]]:
+        if self._items is None:
+            items: deque[dict[str, Any]] = deque(maxlen=self.KEEP)
+            try:
+                with self._file().open(encoding="utf-8") as handle:
+                    for line in handle:
+                        line = line.strip()
+                        if line:
+                            try:
+                                items.append(json.loads(line))
+                            except ValueError:
+                                continue
+            except OSError:
+                pass
+            self._items = items
+        return self._items
+
+    def add(self, entry: dict[str, Any]) -> None:
+        record = {
+            "id": entry["id"], "at": entry["at"], "kind": entry["kind"], "operation": entry["operation"],
+            "path": entry["path"], "name": entry["name"], "folder": entry["folder"],
+            "risk": entry["risk"], "severity": entry["severity"], "condition": file_condition(entry["risk"]),
+            "verdict": entry["verdict"], "entropy": entry["entropy"], "indicators": entry["indicators"],
+            "process": entry["process"], "risk_event_id": entry["risk_event_id"], "ml": entry["ml"],
+            "response": entry["response"],
+        }
+        with self._lock:
+            self._load().append(record)
+            self._pending.append(record)
+            if len(self._pending) >= 25 or time.time() - self._saved > 3:
+                self._flush()
+
+    def _flush(self) -> None:
+        if not self._pending:
+            return
+        try:
+            path = self._file()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            items = self._load()
+            # Rewrite (trim) now and then, otherwise just append.
+            if path.exists() and path.stat().st_size > 6 * 1024 * 1024:
+                path.write_text("".join(json.dumps(item, default=str) + "\n" for item in items), encoding="utf-8")
+            else:
+                with path.open("a", encoding="utf-8") as handle:
+                    for item in self._pending:
+                        handle.write(json.dumps(item, default=str) + "\n")
+            self._pending = []
+            self._saved = time.time()
+        except OSError:
+            logger.exception("could not save the file-check log")
+
+    def flush(self) -> None:
+        with self._lock:
+            self._flush()
+
+    def query(self, limit: int = 200, condition: str | None = None, search: str = "") -> dict[str, Any]:
+        with self._lock:
+            self._flush()
+            items = list(self._load())
+        counts = {"safe": 0, "suspicious": 0, "ransomware": 0}
+        for item in items:
+            counts[item.get("condition") or file_condition(int(item.get("risk") or 0))] += 1
+        needle = search.lower().strip()
+        out: list[dict[str, Any]] = []
+        for item in reversed(items):
+            if condition and item.get("condition") != condition:
+                continue
+            if needle and needle not in f"{item.get('name')} {item.get('path')}".lower():
+                continue
+            out.append(item)
+            if len(out) >= limit:
+                break
+        return {"items": out, "counts": counts, "total": len(items)}
+
+
+FILE_CHECKS = FileCheckLog()
+
+
+class ActivityLog:
+    """Files checked and threats found per hour, kept for 8 days in data/activity.json (feeds the graphs)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._data: dict[str, list[int]] | None = None
+        self._saved = 0.0
+
+    def _file(self) -> Path:
+        return _data_dir() / "activity.json"
+
+    def _load(self) -> dict[str, list[int]]:
+        if self._data is None:
+            try:
+                self._data = {k: list(v) for k, v in json.loads(self._file().read_text(encoding="utf-8")).items()}
+            except (OSError, ValueError, AttributeError):
+                self._data = {}
+        return self._data
+
+    def add(self, files: int = 0, threats: int = 0, at: float | None = None) -> None:
+        hour = str(int((at or time.time()) // 3600 * 3600))
+        with self._lock:
+            data = self._load()
+            bucket = data.setdefault(hour, [0, 0])
+            bucket[0] += files
+            bucket[1] += threats
+            cutoff = time.time() - 8 * 86400
+            for key in [k for k in data if int(k) < cutoff]:
+                del data[key]
+            if time.time() - self._saved > 10:
+                self.save()
+
+    def save(self) -> None:
+        try:
+            path = self._file()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(self._load()), encoding="utf-8")
+            self._saved = time.time()
+        except OSError:
+            pass
+
+    def reset(self) -> None:
+        with self._lock:
+            self._data = None
+
+    def series(self) -> dict[str, Any]:
+        now = time.time()
+        end = int(now // 3600 * 3600)
+        with self._lock:
+            data = dict(self._load())
+        hours = [{"start": end - (23 - i) * 3600, "files": data.get(str(end - (23 - i) * 3600), [0, 0])[0],
+                  "threats": data.get(str(end - (23 - i) * 3600), [0, 0])[1]} for i in range(24)]
+        days: dict[str, list[int]] = {}
+        for key, (files, threats) in data.items():
+            day = time.strftime("%Y-%m-%d", time.localtime(int(key)))
+            totals = days.setdefault(day, [0, 0])
+            totals[0] += files
+            totals[1] += threats
+        day_list = []
+        for i in range(6, -1, -1):
+            day = time.strftime("%Y-%m-%d", time.localtime(now - i * 86400))
+            files, threats = days.get(day, [0, 0])
+            day_list.append({"day": day, "files": files, "threats": threats})
+        return {"hours": hours, "days": day_list, "total_files": sum(v[0] for v in data.values())}
+
+
+ACTIVITY = ActivityLog()
+
+
+def is_ignored(path: Path) -> bool:
+    name = path.name.lower()
+    if name in IGNORED_NAMES or name.startswith("~$") or name.startswith(".~lock") or name.endswith(IGNORED_SUFFIXES):
+        return True
+    parts = {part.lower() for part in path.parts}
+    if parts & IGNORED_DIRS:
+        return True
+    data = _norm(_data_dir())
+    norm = _norm(path)
+    # The platform's own data (database, quarantine, recovery copies) is never re-scanned.
+    return norm.startswith(data + "/") and not norm.startswith(data + "/watch/")
+
+
+# --------------------------------------------------------------------------- process sampler
+
+class ProcessSampler:
+    """Per-process disk-write rates and suspicious command detection."""
+
+    def __init__(self, interval: float = 2.0, on_command=None) -> None:
+        self.interval = interval
+        self.on_command = on_command
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._last: dict[int, tuple[float, int]] = {}
+        self._seen: set[tuple[int, float]] = set()
+        self.recent: deque[dict[str, Any]] = deque(maxlen=400)
+        self.processes = 0
+        self.last_sample: float | None = None
+        self.commands_flagged = 0
+        self.flagged: dict[int, dict[str, Any]] = {}  # pid -> last ransomware-style command it ran
+        self._own = {os.getpid(), os.getppid()}
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="rdp-process-sampler", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    @property
+    def running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
+
+    def _loop(self) -> None:
+        first = True
+        while not self._stop.is_set():
+            try:
+                self.sample(check_commands=not first)
+            except Exception:  # keep sampling
+                logger.exception("process sample failed")
+            first = False
+            self._stop.wait(self.interval)
+
+    def sample(self, *, check_commands: bool = True) -> None:
+        now = time.time()
+        current: dict[int, tuple[float, int]] = {}
+        count = 0
+        for proc in psutil.process_iter(["pid", "name", "create_time", "exe"]):
+            count += 1
+            info = proc.info
+            pid = info["pid"]
+            created = info.get("create_time") or 0.0
+            key = (pid, round(created, 2))
+            if key not in self._seen:
+                self._seen.add(key)
+                if check_commands:
+                    self.check_process(proc)
+            try:
+                io = proc.io_counters()  # type: ignore[attr-defined]
+                # Linux: write_chars counts writes immediately (write_bytes waits for disk flush). Windows: write_bytes.
+                written = int(getattr(io, "write_chars", None) or io.write_bytes)
+            except (psutil.Error, AttributeError, OSError):
+                continue
+            current[pid] = (created, written)
+            previous = self._last.get(pid)
+            if pid in self._own:
+                continue
+            if previous and previous[0] == created:
+                delta = written - previous[1]
+            elif self.last_sample is not None and created >= self.last_sample - 1:
+                delta = written  # started since the last sample: everything it wrote is new
+            else:
+                delta = 0
+            if delta > 0:
+                self.recent.append({
+                    "at": now, "pid": pid, "name": info.get("name") or "?", "exe": info.get("exe"),
+                    "create_time": created, "bytes": delta,
+                })
+        self._last = current
+        if len(self._seen) > 20000:
+            self._seen = {(pid, round(c, 2)) for pid, (c, _w) in current.items()}
+        self.processes = count
+        self.last_sample = now
+
+    def check_process(self, proc: psutil.Process) -> dict[str, Any] | None:
+        try:
+            cmdline = " ".join(proc.cmdline())
+            name = proc.name()
+            created = proc.create_time()
+        except (psutil.Error, OSError):
+            return None
+        return self.check_command(proc.pid, name, cmdline, created, proc_exe=_safe(lambda: proc.exe()))
+
+    def check_command(self, pid: int, name: str, cmdline: str, created: float, proc_exe: str | None = None) -> dict[str, Any] | None:
+        for pattern, signal, title, points in SUSPICIOUS_COMMANDS:
+            if pattern.search(cmdline):
+                self.commands_flagged += 1
+                hit = {"pid": pid, "name": name, "exe": proc_exe, "create_time": created, "cmdline": cmdline[:500],
+                       "signal": signal, "title": title, "points": points}
+                self.flagged[pid] = {**hit, "at": time.time()}
+                if len(self.flagged) > 500:
+                    self.flagged.pop(next(iter(self.flagged)))
+                if self.on_command:
+                    try:
+                        self.on_command(hit)
+                    except Exception:
+                        logger.exception("command alert failed")
+                return hit
+        return None
+
+    def write_rates(self, seconds: float = 10.0) -> dict[int, int]:
+        """Bytes written per process in the last `seconds` (from the samples above)."""
+        cutoff = time.time() - seconds
+        totals: dict[int, int] = {}
+        for item in list(self.recent):
+            if item["at"] >= cutoff:
+                totals[item["pid"]] = totals.get(item["pid"], 0) + int(item["bytes"])
+        return totals
+
+    def attribute(self, path: str, at: float | None = None) -> dict[str, Any] | None:
+        """Best guess of the process that wrote `path` around time `at`."""
+        at = at or time.time()
+        window = [item for item in self.recent if at - 8 <= item["at"] <= at + 4
+                  and (item["name"] or "").lower() not in PROTECTED_PROCESS_NAMES]
+        target = _norm(path)
+        for pid in sorted({item["pid"] for item in window}):
+            try:
+                proc = psutil.Process(pid)
+                for handle in proc.open_files():
+                    if _norm(handle.path) == target:
+                        return {"pid": pid, "name": proc.name(), "exe": _safe(lambda: proc.exe()),
+                                "create_time": proc.create_time(), "method": "open file handle", "confidence": "high"}
+            except (psutil.Error, OSError):
+                continue
+        if not window:
+            return None
+        totals: dict[int, dict[str, Any]] = {}
+        for item in window:
+            entry = totals.setdefault(item["pid"], {**item, "bytes": 0})
+            entry["bytes"] += item["bytes"]
+        best = max(totals.values(), key=lambda entry: entry["bytes"])
+        return {"pid": best["pid"], "name": best["name"], "exe": best.get("exe"), "create_time": best["create_time"],
+                "method": f"busiest disk writer at that moment ({best['bytes'] // 1024} KB written)", "confidence": "medium"}
+
+
+def _safe(getter):
+    try:
+        return getter()
+    except Exception:
+        return None
+
+
+# --------------------------------------------------------------------------- live monitor
+
+class LiveMonitor:
+    def __init__(self) -> None:
+        self.feed: deque[dict[str, Any]] = deque(maxlen=FEED_SIZE)
+        self.sampler = ProcessSampler(on_command=self._command_alert)
+        self._observer = None
+        self._queue: queue.Queue[tuple[str, str]] = queue.Queue()
+        self._pending: dict[str, tuple[float, str]] = {}
+        self._worker: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._burst: deque[float] = deque()
+        self.config = load_config()
+        self.watching: list[str] = []
+        self.errors: dict[str, str] = {}
+        self.events_seen = 0
+        self.files_scanned = 0
+        self.threats = 0
+        self.last_event_at: float | None = None
+        self.started_at: float | None = None
+        self.baseline: dict[str, Any] = {"running": False, "files": 0, "flagged": 0}
+        self.backed_up = 0
+
+    # ---------------------------------------------------------------- lifecycle
+    def start(self) -> None:
+        self._stop.clear()
+        self.sampler.start()
+        if not self._worker or not self._worker.is_alive():
+            self._worker = threading.Thread(target=self._work, name="rdp-live-monitor", daemon=True)
+            self._worker.start()
+        self._start_observer()
+        self.started_at = time.time()
+        threading.Thread(target=self.baseline_scan, args=(BASELINE_DELAY_SECONDS,), name="rdp-baseline", daemon=True).start()
+
+    def monitored_roots(self) -> list[str]:
+        return [f for f in self.config.get("folders", []) if Path(f).is_dir()] + [str(_watch_root())]
+
+    def baseline_scan(self, delay: float = 0.0) -> dict[str, int]:
+        """At start-up: record the current state of every watched folder (entropy history for the graphs,
+        clean backups) and catch threats that arrived while the platform was off."""
+        from engine.scanner import scan_folder
+        from services.api.app.protection import PROTECTION
+        from services.api.app.standalone import WORKER
+
+        self.baseline = {"running": True, "files": 0, "flagged": 0, "started_at": time.time()}
+        try:
+            # Let the dashboard's first requests finish before the disk work starts.
+            if delay and self._stop.wait(delay):
+                return self.baseline
+            for folder in self.monitored_roots():
+                if self._stop.is_set():
+                    break
+                report = scan_folder(Path(folder), limit=BASELINE_FILES, pause=BACKGROUND_PAUSE_SECONDS)
+                files = [f for f in report.get("files", []) if not is_ignored(Path(str(f.get("path") or "")))]
+                self.files_scanned += len(files)
+                self.baseline["files"] += len(files)
+                ACTIVITY.add(len(files), sum(1 for f in files if int(f["risk"]) >= 50))
+                try:
+                    WORKER.record_baseline(files)
+                except Exception:
+                    logger.exception("baseline observations failed")
+                flagged = [f for f in files if int(f["risk"]) >= 50 and not PROTECTION.find_by_path(str(f.get("path")))]
+                for item in flagged:
+                    item["id"] = f"baseline:{uuid4()}"
+                    item["operation"] = "found at start-up"
+                    item["relative_path"] = _relative(str(item.get("path") or item["name"]), folder)
+                if flagged:
+                    created = self._record(flagged, source=f"Start-up scan of {folder}")
+                    self.baseline["flagged"] += len(flagged)
+                    for item in flagged:
+                        self._add_feed(item, kind="scan", folder=folder, risk_event_id=created.get(item["id"]))
+        finally:
+            self.baseline["running"] = False
+            self.baseline["finished_at"] = time.time()
+        return self.baseline
+
+    def stop(self) -> None:
+        self._stop.set()
+        self.sampler.stop()
+        self._stop_observer()
+        ACTIVITY.save()
+        FILE_CHECKS.flush()
+
+    def _start_observer(self) -> None:
+        self._stop_observer()
+        self.watching, self.errors = [], {}
+        if not self.config.get("enabled", True):
+            return
+        try:
+            from watchdog.events import FileSystemEventHandler
+            from watchdog.observers import Observer
+        except ImportError:
+            self.errors["watchdog"] = "The watchdog package is not installed."
+            return
+        monitor = self
+
+        class Handler(FileSystemEventHandler):
+            def on_created(self, event):  # noqa: N802
+                if not event.is_directory:
+                    monitor.enqueue(event.src_path, "created")
+
+            def on_modified(self, event):  # noqa: N802
+                if not event.is_directory:
+                    monitor.enqueue(event.src_path, "modified")
+
+            def on_moved(self, event):  # noqa: N802
+                if not event.is_directory:
+                    monitor.enqueue(event.dest_path, "renamed")
+
+        observer = Observer()
+        handler = Handler()
+        for folder in self.config.get("folders", []):
+            if not Path(folder).is_dir():
+                self.errors[folder] = "Folder not found"
+                continue
+            try:
+                observer.schedule(handler, folder, recursive=True)
+                self.watching.append(folder)
+            except Exception as exc:  # permission problems etc.
+                self.errors[folder] = str(exc)
+        observer.daemon = True
+        observer.start()
+        self._observer = observer
+        logger.info("live protection watching %s", self.watching)
+
+    def _stop_observer(self) -> None:
+        if self._observer is not None:
+            try:
+                self._observer.stop()
+                self._observer.join(timeout=3)
+            except Exception:
+                logger.exception("observer stop failed")
+            self._observer = None
+
+    def set_folders(self, folders: list[str], enabled: bool = True) -> dict[str, Any]:
+        self.config = {"folders": folders, "enabled": enabled}
+        save_config(self.config)
+        self._start_observer()
+        return self.status()
+
+    # ---------------------------------------------------------------- events
+    def enqueue(self, path: str, op: str) -> None:
+        self.events_seen += 1
+        self._queue.put((path, op))
+
+    def _work(self) -> None:
+        while not self._stop.is_set():
+            try:
+                path, op = self._queue.get(timeout=0.25)
+                previous = self._pending.get(path)
+                self._pending[path] = (time.time() + DEBOUNCE_SECONDS, "renamed" if previous and previous[1] == "renamed" else op)
+                continue
+            except queue.Empty:
+                pass
+            due = [(p, op) for p, (when, op) in list(self._pending.items()) if when <= time.time()]
+            if not due:
+                continue
+            for p, _op in due:
+                self._pending.pop(p, None)
+            try:
+                self.process_paths(due)
+            except Exception:
+                logger.exception("live scan batch failed")
+
+    def process_paths(self, items: list[tuple[str, str]], *, source: str = "Live protection") -> list[dict[str, Any]]:
+        from engine.scanner import scan_path
+
+        batch: list[dict[str, Any]] = []
+        for raw, op in items:
+            path = Path(raw)
+            if is_ignored(path):
+                continue
+            try:
+                if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_LIVE_BYTES:
+                    continue
+            except OSError:
+                continue
+            result = scan_path(path)
+            if result is None:
+                continue
+            self.files_scanned += 1
+            item = result.to_dict()
+            item["id"] = f"live:{uuid4()}"
+            item["operation"] = op
+            if any(ind["id"] == "high_entropy" for ind in item["indicators"]):
+                now = time.time()
+                self._burst.append(now)
+                while self._burst and now - self._burst[0] > BURST_WINDOW_SECONDS:
+                    self._burst.popleft()
+                if len(self._burst) >= BURST_MIN_FILES:
+                    item["indicators"] = list(item["indicators"]) + [{
+                        "id": "entropy_burst", "title": "Mass encryption burst",
+                        "evidence": f"{len(self._burst)} encrypted-looking files changed in the last {BURST_WINDOW_SECONDS} s", "points": 25}]
+                    item["risk"] = min(100, int(item["risk"]) + 25)
+                    item["severity"] = _severity(int(item["risk"]))
+            if int(item["risk"]) >= 25:
+                item["process"] = self.sampler.attribute(str(path))
+            batch.append(item)
+            if int(item["risk"]) < 25:
+                self._backup(path, int(item["risk"]))
+        if not batch:
+            return []
+        ACTIVITY.add(len(batch), sum(1 for item in batch if int(item["risk"]) >= 25))
+        folder_of = {item["id"]: self._folder_for(item.get("path") or "") for item in batch}
+        for item in batch:
+            item["relative_path"] = _relative(item.get("path") or item["name"], folder_of[item["id"]])
+        created = self._record(batch, source=source)
+        for item in batch:
+            self._add_feed(item, kind="file", folder=folder_of[item["id"]], risk_event_id=created.get(item["id"]))
+        return batch
+
+    def _backup(self, path: Path, risk: int) -> None:
+        """Continuous protection: keep the latest clean version of every file that changes."""
+        try:
+            from services.api.app.backup import BACKUP
+
+            if BACKUP.backup_file(path, risk=risk, reason="live"):
+                self.backed_up += 1
+        except Exception:
+            logger.exception("live backup failed")
+
+    def _record(self, batch: list[dict[str, Any]], *, source: str) -> dict[str, str]:
+        """Store observations; suspicious files become one grouped detection."""
+        from services.api.app.standalone import WORKER
+
+        burst = any(any(ind["id"] == "entropy_burst" for ind in item["indicators"]) for item in batch)
+        try:
+            ids = WORKER._process(batch, burst, source=source)
+        except Exception:
+            logger.exception("could not record live observations")
+            return {}
+        if not ids:
+            return {}
+        flagged = [item["id"] for item in batch if int(item["risk"]) >= 25]
+        self.threats += len(flagged)
+        return {item_id: str(ids[0]) for item_id in flagged}
+
+    def _folder_for(self, path: str) -> str:
+        norm = _norm(path)
+        best = ""
+        for folder in self.watching + [str(_watch_root())]:
+            f = _norm(folder)
+            if (norm == f or norm.startswith(f + "/")) and len(f) > len(best):
+                best = folder
+        return best
+
+    def _add_feed(self, item: dict[str, Any], *, kind: str, folder: str = "", risk_event_id: str | None = None) -> None:
+        entry = {
+            "id": item.get("id") or f"{kind}:{uuid4()}",
+            "at": time.time(),
+            "kind": kind,
+            "operation": item.get("operation") or "observed",
+            "path": item.get("path"),
+            "name": item.get("name"),
+            "relative_path": item.get("relative_path") or item.get("name"),
+            "folder": folder,
+            "risk": int(item.get("risk") or 0),
+            "severity": item.get("severity") or "low",
+            "verdict": item.get("verdict") or "",
+            "entropy": item.get("entropy"),
+            "indicators": [ind["title"] for ind in item.get("indicators", [])],
+            "process": item.get("process"),
+            "risk_event_id": risk_event_id,
+            "source": item.get("source_label"),
+            "ml": item.get("ml"),
+            "response": None,
+        }
+        if entry["risk"] >= 25 and entry["path"]:
+            try:
+                from services.api.app.protection import PROTECTION
+
+                threat = PROTECTION.find_by_path(str(entry["path"]))
+                if threat:
+                    entry["response"] = {"threat_id": threat["id"], "state": threat["state"], "reason": threat["decision"]["reasons"][-1]}
+            except Exception:
+                logger.exception("could not attach the response decision")
+        with self._lock:
+            self.feed.appendleft(entry)
+            self.last_event_at = entry["at"]
+        if entry["kind"] in ("file", "watch", "upload", "scan") and entry["path"]:
+            try:
+                FILE_CHECKS.add(entry)
+            except Exception:
+                logger.exception("could not record the file check")
+
+    def note(self, item: dict[str, Any], *, kind: str, folder: str = "", risk_event_id: str | None = None) -> None:
+        """Called by the watch-folder worker and uploads so every source shows in one feed."""
+        self._add_feed(item, kind=kind, folder=folder, risk_event_id=risk_event_id)
+
+    def _command_alert(self, hit: dict[str, Any]) -> None:
+        from rdp_common.schemas.risk import ContributingSignal, RiskScore
+        from services.api.app.standalone import WORKER, host_id
+
+        risk = min(100, int(hit["points"]) + 20)
+        score = RiskScore(
+            host_id=host_id(),
+            process_guid=f"{hit['pid']}:{hit['create_time']}",
+            risk=risk,
+            confidence=0.85,
+            contributing_signals=[hit["signal"]],
+            signal_details=[ContributingSignal(
+                signal=hit["signal"], source="process", weight=float(hit["points"]),
+                evidence=f"{hit['title']}: {hit['name']} (PID {hit['pid']}) ran `{hit['cmdline'][:200]}`",
+                details={"pid": hit["pid"], "name": hit["name"], "cmdline": hit["cmdline"]},
+            )],
+            recommended_actions=[
+                "Stop the process and isolate the computer: this command is a common step right before encryption",
+                "Check which user account and parent process launched it",
+            ],
+            explanation=f"Live protection: suspicious system command by {hit['name']} (PID {hit['pid']}).",
+            model_info=_writer_info(hit, "process that ran the command"),
+        )
+        created = WORKER.record_score(score, files=[])
+        self.threats += 1
+        self._add_feed({
+            "id": f"proc:{uuid4()}", "operation": "process started", "name": hit["name"], "path": hit.get("exe"),
+            "relative_path": hit["cmdline"][:160], "risk": risk, "severity": _severity(risk), "verdict": hit["title"],
+            "indicators": [{"title": hit["title"]}], "process": {k: hit.get(k) for k in ("pid", "name", "exe", "create_time")},
+        }, kind="process", risk_event_id=str(created) if created else None)
+
+    def packet_finding(self, finding: Any) -> None:
+        """A packet-capture rule fired (Tor, SMB spreading, port sweep...): record it as a live network detection."""
+        risk = int(getattr(finding, "risk_score", 0) or 0)
+        if risk < 25:
+            return
+        threading.Thread(target=self._packet_alert, args=(finding, risk), name="rdp-packet-alert", daemon=True).start()
+
+    def _packet_alert(self, finding: Any, risk: int) -> None:
+        from rdp_common.schemas.risk import ContributingSignal, RiskScore
+        from services.api.app.standalone import WORKER, host_id
+
+        try:
+            score = RiskScore(
+                host_id=host_id(),
+                risk=min(100, risk),
+                confidence=0.7,
+                contributing_signals=[f"packet_{finding.rule_id}"],
+                signal_details=[ContributingSignal(
+                    signal=f"packet_{finding.rule_id}", source="network", weight=float(risk),
+                    evidence=f"{finding.explanation} {finding.evidence}".strip(),
+                    details={"source_ip": finding.source_ip, "destination_ip": finding.destination_ip,
+                             "destination_port": finding.destination_port, "protocol": finding.protocol,
+                             "observed_count": finding.observed_count},
+                )],
+                recommended_actions=[finding.recommended_response] if finding.recommended_response else [],
+                explanation=f"Live packet capture: {finding.explanation}",
+            )
+            created = WORKER.record_score(score, files=[])
+            target = f"{finding.destination_ip or '?'}:{finding.destination_port or ''}".rstrip(":")
+            self.threats += 1
+            self._add_feed({
+                "id": f"net:{finding.id}", "operation": "network traffic", "name": f"{finding.protocol} → {target}",
+                "path": None, "relative_path": finding.evidence[:160], "risk": risk, "severity": _severity(risk),
+                "verdict": finding.explanation, "indicators": [{"title": finding.rule_id.replace("_", " ")}],
+            }, kind="network", risk_event_id=str(created) if created else None)
+        except Exception:
+            logger.exception("could not record the packet finding")
+
+    # ---------------------------------------------------------------- on-demand scan
+    def quick_scan(self, folder: str) -> dict[str, Any]:
+        from engine.scanner import scan_folder
+
+        resolved, problem = validate_folder(folder)
+        if problem:
+            raise ValueError(problem)
+        report = scan_folder(Path(resolved))
+        files = list(report.get("files", []))
+        flagged = [f for f in files if int(f["risk"]) >= 25]
+        ACTIVITY.add(len(files), len(flagged))
+        for item in flagged:
+            item["id"] = f"scan:{uuid4()}"
+            item["operation"] = "on-demand scan"
+        created = self._record(flagged, source=f"On-demand scan of {resolved}") if flagged else {}
+        for item in flagged:
+            self._add_feed(item, kind="scan", folder=resolved, risk_event_id=created.get(item["id"]))
+        summary = dict(report.get("summary", {}))
+        return {"folder": resolved, "summary": summary, "truncated": report.get("truncated", False),
+                "flagged": [{k: f.get(k) for k in ("name", "relative_path", "risk", "severity", "verdict")} for f in flagged[:50]]}
+
+    # ---------------------------------------------------------------- status
+    def status(self) -> dict[str, Any]:
+        watch = str(_watch_root())
+        folders = [{"path": f, "watching": f in self.watching, "error": self.errors.get(f), "kind": "real-time"}
+                   for f in self.config.get("folders", [])]
+        folders.append({"path": watch, "watching": True, "error": None, "kind": "watch folder (scanned every few seconds)"})
+        return {
+            "running": bool(self._observer is not None and self._worker and self._worker.is_alive()),
+            "enabled": self.config.get("enabled", True),
+            "folders": folders,
+            "events_seen": self.events_seen,
+            "files_scanned": self.files_scanned,
+            "threats": self.threats,
+            "last_event_at": self.last_event_at,
+            "started_at": self.started_at,
+            "process_sampler": {
+                "running": self.sampler.running,
+                "processes": self.sampler.processes,
+                "last_sample": self.sampler.last_sample,
+                "commands_flagged": self.sampler.commands_flagged,
+                "command_rules": len(SUSPICIOUS_COMMANDS),
+            },
+            "errors": self.errors,
+            "baseline": self.baseline,
+            "files_backed_up": self.backed_up,
+            "suggested_folders": default_folders(),
+        }
+
+    def feed_since(self, since: float = 0.0, limit: int = 200, min_risk: int = 0) -> list[dict[str, Any]]:
+        with self._lock:
+            items = [item for item in self.feed if item["at"] > since and item["risk"] >= min_risk]
+        return items[:limit]
+
+
+def _severity(risk: int) -> str:
+    return "critical" if risk >= 75 else "high" if risk >= 50 else "medium" if risk >= 25 else "low"
+
+
+def _relative(path: str, folder: str) -> str:
+    if folder:
+        try:
+            return os.path.relpath(path, folder)
+        except ValueError:
+            pass
+    return Path(path).name
+
+
+def _watch_root() -> Path:
+    from services.api.app.api_scanner import watch_root
+
+    return watch_root()
+
+
+def _writer_info(proc: dict[str, Any], method: str) -> dict[str, str]:
+    return {
+        "writer_pid": str(proc.get("pid")),
+        "writer_name": str(proc.get("name") or ""),
+        "writer_exe": str(proc.get("exe") or ""),
+        "writer_create_time": repr(float(proc.get("create_time") or 0.0)),
+        "writer_attribution": str(proc.get("method") or method),
+    }
+
+
+LIVE = LiveMonitor()

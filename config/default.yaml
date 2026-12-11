@@ -1,0 +1,38 @@
+app:
+  name: rdp-api
+  schema_version: "1.0.0"
+
+api:
+  host: 0.0.0.0
+  port: 8000
+
+database:
+  url: postgresql+psycopg://rdp:rdp@localhost:5432/rdp
+
+redis:
+  url: redis://localhost:6379/0
+  streams:
+    file_events: file.events
+    host_events: host.events
+    net_events: net.events
+    risk_events: risk.events
+    prevention_commands: prevention.commands
+    response_events: response.events
+  consumer_group: rdp-engine
+
+envelope:
+  hmac_secret_env: RDP_ENVELOPE_HMAC_SECRET
+
+# Defensive negotiation simulator. Dialogue only; Ollama runs locally.
+negotiation:
+  ollama_base_url: http://127.0.0.1:11434
+  # This machine has about 8 GB of RAM and llama3.2 installed. Switch models with RDP_OLLAMA_MODEL.
+  model: llama3.2
+  timeout_seconds: 180
+  temperature: 0.4
+  # Keep this context size stable. Changing it makes Ollama reload the model.
+  num_ctx: 2048
+  # Headroom above a normal JSON reply. A cap that cuts the object forces a second model call.
+  num_predict: 224
+  analysis_num_predict: 256
+  keep_alive: 30m

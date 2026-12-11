@@ -1,0 +1,36 @@
+monitoring:
+  host_id: ""
+  filesystem:
+    enabled: true
+    recursive: true
+    watch_paths:
+      - data/watch
+    entropy_chunk_size: 65536
+    # Files larger than this are measured from start, middle, and end segments only.
+    entropy_exact_max_bytes: 8388608
+    entropy_sample_segment_bytes: 262144
+    # SHA-256 is calculated only at or below this size. Larger files are not hashed.
+    hash_max_bytes: 1048576
+    exclude_path_parts:
+      - data/quarantine
+      - data/recovery
+      - /.git/
+      - /node_modules/
+      - __pycache__
+  host:
+    enabled: false
+    sample_interval_seconds: 10.0
+    cpu_interval_seconds: 0.0
+  network:
+    enabled: true
+    sample_interval_seconds: 10.0
+    # Host socket samples only. Per-flow bytes and DNS are not collected.
+    baseline_min_observations: 20
+    repeated_endpoint_count: 5
+    burst_connection_count: 40
+    common_ports: [53, 80, 123, 443, 587, 993]
+    # Capture starts only on an explicit local operator request; payloads are never retained.
+    packet_capture_enabled: true
+    packet_rate_threshold: 1000
+    port_sweep_threshold: 20
+    packet_window_seconds: 10

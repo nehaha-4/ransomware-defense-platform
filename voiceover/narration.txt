@@ -1,0 +1,39 @@
+# Ransomware Defense Platform - demo voice-over script (about 3.5 minutes)
+# One section = one audio clip. Lines starting with # are notes for you (not spoken).
+# Show the page named in [brackets] on screen while that clip plays.
+
+=== 01_intro [Login page] ===
+Hello everyone. This is the Ransomware Defense Platform, our major project. It is a security system that watches a Windows computer in real time, detects ransomware behaviour early, and responds before files are lost. It runs with one click, and it has two roles: an administrator, who can take action, and a user, who can only view.
+
+=== 02_dashboard [Dashboard] ===
+After logging in as administrator, we see the dashboard. It gives a quick summary of the system: how many files were checked, the highest risk in the last hour, recent alerts, and graphs of activity over time. If nothing dangerous happened recently, it shows a green all clear message.
+
+=== 03_threat_detection [Threat Detection] ===
+The Threat Detection page lists every risk event. Each row shows the severity, the time, the process that touched the file, a risk score out of one hundred, the classification, the signals that were found, and the recommended response. Clicking Why shows the full evidence behind the decision.
+
+=== 04_how_scoring_works [File Entropy page] ===
+How is the risk score calculated? The system combines several signals. It measures file entropy, because encrypted files look random. It checks for suspicious extensions like dot locked, ransom note text, and sudden bursts of file changes. A machine learning random forest model also gives its own prediction. Together, these give a score from zero to one hundred.
+
+=== 05_host_monitoring [Host Monitoring] ===
+The Host Monitoring page shows the real processes running on this computer, with their process I D, C P U usage, memory, disk writes and user. Processes that run ransomware style commands, write risky files, or write huge amounts of data very fast are flagged as suspicious.
+
+=== 06_live_protection [Live Protection] ===
+Live Protection is where the system acts automatically. If a file scores seventy five or more, it is moved to quarantine. Between fifty and seventy four, it is held for review. Between twenty five and forty nine, it is only monitored. The administrator can also stop a suspicious process with one button.
+
+=== 07_backup_recovery [Backups] ===
+To protect data, the platform keeps backups of watched folders. If an attack does happen, files can be restored from the Backups page, one by one or all at once.
+
+=== 08_audit_logs [Audit Logs] ===
+Every detection and every action is recorded in the Audit Logs. Here we can also see live file checks on this P C. Each file is checked and marked safe, suspicious or ransomware, with the reason and the action taken. This gives a complete trail for investigation.
+
+=== 09_alerts_reports [Alerts and Settings] ===
+Alerts appear on screen as small notifications, and they can also be sent by Telegram or email. The administrator can download incident reports and summary reports as P D F files.
+
+=== 10_negotiation [Negotiation Simulator] ===
+The Negotiation Simulator is a training tool. It creates a new ransomware scenario every time, so a team can practise how to respond to an attacker calmly, without paying the ransom.
+
+=== 11_user_view [Log in as analyst - User view] ===
+When we log in as a normal user, the screen clearly shows a read only user view. The user can see detections and reports, but admin actions like quarantine and stopping processes are locked.
+
+=== 12_closing [Dashboard] ===
+To summarise, the Ransomware Defense Platform monitors files, processes and the network live, scores risk using rules and machine learning, responds automatically, and keeps backups and audit records. It is built with Python FastAPI, SQLite, and a React dashboard. Thank you.

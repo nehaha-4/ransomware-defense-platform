@@ -1,0 +1,4 @@
+node_modules/
+# dist/ is committed on purpose: start.bat serves it, so Node.js is not needed to run the app
+.env
+*.local

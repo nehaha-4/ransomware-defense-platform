@@ -1,0 +1,24 @@
+app:
+  name: rdp-api
+  schema_version: "1.0.0"
+
+api:
+  host: 0.0.0.0
+  port: 8000
+
+database:
+  url: postgresql+psycopg://rdp:rdp@localhost:5432/rdp
+
+redis:
+  url: redis://localhost:6379/0
+  streams:
+    file_events: file.events
+    host_events: host.events
+    net_events: net.events
+    risk_events: risk.events
+    prevention_commands: prevention.commands
+    response_events: response.events
+  consumer_group: rdp-engine
+
+envelope:
+  hmac_secret_env: RDP_ENVELOPE_HMAC_SECRET

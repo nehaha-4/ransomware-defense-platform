@@ -1,0 +1,1 @@
+"""Sensor-side monitoring: filesystem, host process, and read-only network telemetry."""

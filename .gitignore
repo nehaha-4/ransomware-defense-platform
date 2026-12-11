@@ -1,0 +1,40 @@
+# Python
+.venv/
+.venv311/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets and local settings (never commit)
+.env
+.auth_secret
+**/.auth_secret
+*.pem
+*.key
+
+# Runtime data created on this PC (database, users, alerts, backups, quarantined files)
+data/*
+!data/.gitkeep
+*.db
+*.sqlite
+*.sqlite3
+users.json
+notify.json
+file_checks.jsonl
+
+# Frontend: node_modules is rebuilt by npm; dist IS committed so start.bat works without Node.js
+frontend/node_modules/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# voice-over outputs (big files)
+voiceover/*.zip
+voiceover/voiceover/
