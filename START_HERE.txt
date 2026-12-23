@@ -1,4 +1,4 @@
-RANSOMWARE DEFENSE PLATFORM v2.6 - HOW TO RUN (WINDOWS)
+RANSOMWARE DEFENSE PLATFORM v2.7 - HOW TO RUN (WINDOWS)
 
 1. Install Python 3.12 from https://www.python.org/downloads/
    On the first installer screen tick "Add python.exe to PATH".
@@ -27,6 +27,15 @@ LIVE PROTECTION (NEW IN v2.2)
   file HOW_TO_DECRYPT.txt that mentions bitcoin, into Documents.
 - Packet capture: install Npcap from npcap.com and run start.bat as
   administrator (right-click > Run as administrator).
+
+NEW IN v2.7
+- Decoy files: as admin, open Live Protection and press "Place decoy files".
+  To show it: open one of the decoys in Documents, type anything and save.
+  A critical alert appears within seconds. Press "Re-arm decoys" afterwards.
+- Second backup copy: plug in a USB drive, open Backup & Recovery and pick it
+  (or your main OneDrive / Google Drive folder). Unplug the USB when done.
+- Each file's risk score also shows an estimated probability. It is measured
+  on our own test files, not on real attacks.
 
 NEW IN v2.6
 - Demo data now looks realistic (mostly LOW/MEDIUM). "Switch to live" button

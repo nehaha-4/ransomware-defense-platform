@@ -11,6 +11,8 @@
   file never replaces a good copy.
 * Recovery maps a ransomware file back to its original (report.pdf.locked ->
   report.pdf), finds the newest clean version and restores it, verifying the hash.
+* A second copy on a USB drive or in a cloud folder is optional, see
+  external_backup.py. Recovery falls back to it if the local copy is damaged.
 """
 
 from __future__ import annotations
@@ -110,6 +112,23 @@ class BackupManager:
     def _object(self, sha: str) -> Path:
         return self.root / "objects" / sha[:2] / sha
 
+    def _available(self, sha: str) -> bool:
+        from services.api.app.external_backup import EXTERNAL
+
+        return self._object(sha).is_file() or EXTERNAL.has(sha)
+
+    def _intact_copy(self, sha: str) -> Path | None:
+        """The stored content for `sha`, checked: the local copy first, then the external one."""
+        from services.api.app.external_backup import EXTERNAL
+
+        local = self._object(sha)
+        try:
+            if local.is_file() and _sha256(local) == sha:
+                return local
+        except OSError:
+            pass
+        return EXTERNAL.find(sha)
+
     # ------------------------------------------------------------------ backing up
     def backup_file(self, path: Path, *, risk: int | None = None, reason: str = "live", save: bool = True) -> dict[str, Any] | None:
         """Store a clean version of `path` (skips unchanged, risky, huge or vanished files)."""
@@ -183,6 +202,7 @@ class BackupManager:
 
     def snapshot(self, folders: list[str], *, reason: str = "manual") -> dict[str, Any]:
         from engine.scanner import scan_path
+        from services.api.app.canary import CANARY
         from services.api.app.live_monitor import is_ignored
 
         started = time.time()
@@ -199,7 +219,7 @@ class BackupManager:
                         if count >= MAX_FILES_PER_FOLDER:
                             break
                         path = Path(dirpath) / filename
-                        if is_ignored(path):
+                        if is_ignored(path) or CANARY.is_decoy(path):
                             continue
                         count += 1
                         if reason == "scheduled" and self._stop.is_set():  # platform shutting down
@@ -326,7 +346,7 @@ class BackupManager:
                 entry = files.get(_norm(candidate))
                 if entry and entry["versions"]:
                     version = entry["versions"][-1]
-                    if self._object(version["sha256"]).is_file():
+                    if self._available(version["sha256"]):
                         return {"original_path": entry["path"], **version}
         return None
 
@@ -339,9 +359,10 @@ class BackupManager:
         version = next((v for v in reversed(entry["versions"]) if not sha256 or v["sha256"] == sha256), None)
         if version is None:
             return {"status": "failed", "detail": "That backup version was not found."}
-        source = self._object(version["sha256"])
-        if not source.is_file():
-            return {"status": "failed", "detail": "The stored copy is missing."}
+        source = self._intact_copy(version["sha256"])
+        if source is None:
+            return {"status": "failed", "detail": "The stored copy is missing or damaged. If you have an external copy, connect it and try again."}
+        origin = "backup" if source == self._object(version["sha256"]) else "external copy"
         target = Path(entry["path"])
         if target.exists():
             try:
@@ -369,7 +390,7 @@ class BackupManager:
         except OSError:
             pass
         return {"status": "succeeded", "path": str(target), "sha256": version["sha256"],
-                "detail": f"Restored {target.name} from the backup of {time.strftime('%d %b %H:%M', time.localtime(version['backed_up_at']))} (SHA-256 verified)."}
+                "detail": f"Restored {target.name} from the {origin} of {time.strftime('%d %b %H:%M', time.localtime(version['backed_up_at']))} (SHA-256 verified)."}
 
     def recover_for(self, damaged_path: str) -> dict[str, Any]:
         copy = self.find_clean_copy(damaged_path)

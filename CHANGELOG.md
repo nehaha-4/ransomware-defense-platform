@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.7.0 (2026-12-23)
+
+### Added
+- **Decoy (canary) files** (Live Protection, administrators): "Place decoy files" puts three harmless documents in each watched folder, named so they sort first and last. Any change, rename or deletion raises a critical alert (risk 100) and opens a response case; opening one does nothing. Several decoys hit together give one alert. Nothing is placed until the button is pressed, and an existing file is never overwritten. New `services/api/app/canary.py`, `GET /api/live/decoys`, `POST /api/live/decoys/place` and `/remove`.
+- **Second backup copy on a USB drive or in a cloud-synced folder** (Backup & Recovery, administrators). Only new files are copied and each is hash-checked. The copy waits while the drive is unplugged, never writes to a different drive under the same letter, and never replaces the drive's list with an emptier one. Recovery uses it when the copy on this PC is missing or damaged. "Check copy" re-reads every file; "Load list from this copy" restores a lost local store. New `services/api/app/external_backup.py` and `/api/backups/external`.
+- **Estimated probability next to the risk score** for files. Isotonic regression on 6,000 generated files, checked on 3,000 others. It is measured on our own test files, not on real attacks, and no decision uses it. New `engine/ml/calibration.py`, `engine/ml/risk_calibration.json`, `GET /api/ml/calibration`.
+
+### Changed
+- Restoring a file now checks the stored copy's hash before writing it, not only afterwards.
+- "Scan a folder now" skips the platform's own backup and quarantine stores.
+
+Risk scores, thresholds, the ML model and automatic decisions for ordinary files are unchanged from 2.6.0.
+
 ## 2.6.0 (2026-12-10)
 
 ### Changed

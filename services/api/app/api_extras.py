@@ -12,6 +12,8 @@ from starlette.concurrency import run_in_threadpool
 
 from services.api.app.api_response_center import get_center_session
 from services.api.app.backup import BACKUP
+from services.api.app.canary import CANARY
+from services.api.app.external_backup import EXTERNAL, suggestions
 from services.api.app.notify import NOTIFIER
 
 router = APIRouter(tags=["backup, alerts and reports"])
@@ -65,7 +67,7 @@ def recover_all(request: Request) -> dict[str, Any]:
     for threat in PROTECTION.queue(None, 1000):
         if threat["state"] not in {"quarantined", "deleted", "held"} or (threat.get("recovery") or {}).get("status") == "succeeded":
             continue
-        if not threat.get("path") or str(threat["path"]).startswith("upload://"):
+        if not threat.get("path") or str(threat["path"]).startswith("upload://") or CANARY.is_decoy_copy(threat["path"]):
             continue
         if BACKUP.find_clean_copy(threat["path"]) is None:
             results.append({"name": threat["name"], "status": "not_available", "detail": "No clean backup exists."})
@@ -78,6 +80,44 @@ def recover_all(request: Request) -> dict[str, Any]:
     done = sum(1 for r in results if r["status"] == "succeeded")
     return {"restored": done, "results": results,
             "summary": f"Restored {done} file(s)." if done else "Nothing needed restoring, or no clean backups exist yet."}
+
+
+# --------------------------------------------------------------------------- second copy (USB drive or cloud folder)
+
+class ExternalTarget(BaseModel):
+    path: str = Field(min_length=1, max_length=1024)
+
+
+@router.get("/api/backups/external")
+def external_status() -> dict[str, Any]:
+    return EXTERNAL.status()
+
+
+@router.get("/api/backups/external/suggestions")
+def external_suggestions() -> dict[str, Any]:
+    return {"items": suggestions()}
+
+
+@router.put("/api/backups/external")
+def choose_external(body: ExternalTarget) -> dict[str, Any]:
+    try:
+        return EXTERNAL.choose(body.path)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.delete("/api/backups/external")
+def forget_external() -> dict[str, Any]:
+    return EXTERNAL.forget()
+
+
+@router.post("/api/backups/external/{action}")
+async def external_action(action: Literal["copy", "check", "load"]) -> dict[str, Any]:
+    job = {"copy": EXTERNAL.copy_now, "check": EXTERNAL.check, "load": EXTERNAL.load_list}[action]
+    try:
+        return await run_in_threadpool(job)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 # --------------------------------------------------------------------------- notifications

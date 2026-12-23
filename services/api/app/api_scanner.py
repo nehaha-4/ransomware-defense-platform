@@ -54,6 +54,9 @@ async def scan_uploaded_file(request: Request, filename: str = Query(..., min_le
     user = getattr(request.state, "user", None) or {}
     uploader = str(user.get("sub")) if isinstance(user, dict) and user.get("sub") else None
     result["uploaded_by"] = uploader
+    from services.api.app.live_monitor import file_probability
+
+    result["probability"] = file_probability(int(result["risk"]))  # type: ignore[call-overload]
     result["recorded"] = False
     result["risk_event_id"] = None
     from services.api.app.standalone import WORKER, is_standalone

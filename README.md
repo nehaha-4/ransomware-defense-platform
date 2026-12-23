@@ -130,6 +130,12 @@ Everyone can watch the live feed on **Threat Detection**. To try it, save a file
 
 **Packet capture (Network Monitoring):** on Windows install the free [Npcap](https://npcap.com) driver (tick "WinPcap API-compatible mode") and start `start.bat` with *Run as administrator*. Findings such as Tor traffic or SMB spreading then appear as live detections too.
 
+### New in v2.7: decoy files, second backup copy, probability
+
+- **Decoy files** (Live Protection): tripwire documents in every watched folder. Changing, renaming or deleting one raises a critical alert.
+- **Second backup copy** (Backup & Recovery): a USB drive, or a folder that OneDrive, Google Drive or Dropbox syncs. The platform does not sign in to any cloud account.
+- **Estimated probability** beside each file's risk score. It comes from generated test files in which half are ransomware-style and 15 % of the normal ones are deliberately awkward, so it is not the chance on a real PC. Rebuild it with `python -m engine.ml.calibration`.
+
 ### New in v2.4: fast dashboard
 
 The Dashboard loads all its sources in parallel, shows each one as soon as it arrives, and paints the last saved view at once while it refreshes. Process and connection lists come from a snapshot refreshed in the background, and the start-up scan and backups pause between files so the web server always answers quickly. With 6,600 files (1.3 GB) being scanned and backed up, every dashboard request answered in under 0.07 s.
@@ -233,7 +239,8 @@ Point the filesystem monitor and the standalone folder detector only at director
 
 ## Limitations
 
-- The risk index is an evidence score, not a calibrated probability of ransomware.
+- The risk index is an evidence score. The probability shown beside it is calibrated on generated test files only, not on real attacks.
+- A decoy only catches an attack that reaches a folder holding one, and someone who edits a decoy by hand sets it off too.
 - ML models are trained offline from a labelled CSV you supply; without an artifact, scoring uses rules only.
 - Host isolation is not implemented; firewall changes are requests that stay in dry-run by default.
 - Process attribution without an open file handle is a best guess (the busiest disk writer at that moment), marked *medium confidence*; it never triggers an automatic stop on its own.

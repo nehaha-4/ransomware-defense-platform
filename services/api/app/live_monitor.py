@@ -49,7 +49,8 @@ BURST_MIN_FILES = 5
 MAX_LIVE_BYTES = 1024 * 1024 * 1024
 IGNORED_NAMES = {"desktop.ini", "thumbs.db", ".ds_store", ".gitkeep"}
 IGNORED_SUFFIXES = (".tmp", ".crdownload", ".part", ".partial", ".download", ".swp", ".lock", ".lnk", "~")
-IGNORED_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "appdata", "$recycle.bin", ".cache", ".trash"}
+IGNORED_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "appdata", "$recycle.bin", ".cache", ".trash",
+                "rdp-backups"}  # the platform's own second copy (external_backup.py)
 SYSTEM_ROOTS = [
     "c:/windows", "c:/program files", "c:/program files (x86)", "c:/programdata",
     "/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/sbin", "/sys", "/usr", "/var",
@@ -186,6 +187,7 @@ class FileCheckLog:
             "id": entry["id"], "at": entry["at"], "kind": entry["kind"], "operation": entry["operation"],
             "path": entry["path"], "name": entry["name"], "folder": entry["folder"],
             "risk": entry["risk"], "severity": entry["severity"], "condition": file_condition(entry["risk"]),
+            "probability": entry.get("probability"),
             "verdict": entry["verdict"], "entropy": entry["entropy"], "indicators": entry["indicators"],
             "process": entry["process"], "risk_event_id": entry["risk_event_id"], "ml": entry["ml"],
             "response": entry["response"],
@@ -518,6 +520,7 @@ class LiveMonitor:
         """At start-up: record the current state of every watched folder (entropy history for the graphs,
         clean backups) and catch threats that arrived while the platform was off."""
         from engine.scanner import scan_folder
+        from services.api.app.canary import CANARY
         from services.api.app.protection import PROTECTION
         from services.api.app.standalone import WORKER
 
@@ -530,7 +533,7 @@ class LiveMonitor:
                 if self._stop.is_set():
                     break
                 report = scan_folder(Path(folder), limit=BASELINE_FILES, pause=BACKGROUND_PAUSE_SECONDS)
-                files = [f for f in report.get("files", []) if not is_ignored(Path(str(f.get("path") or "")))]
+                files = [f for f in report.get("files", []) if not is_ignored(Path(str(f.get("path") or ""))) and not CANARY.is_decoy(str(f.get("path") or ""))]
                 self.files_scanned += len(files)
                 self.baseline["files"] += len(files)
                 ACTIVITY.add(len(files), sum(1 for f in files if int(f["risk"]) >= 50))
@@ -571,20 +574,29 @@ class LiveMonitor:
         except ImportError:
             self.errors["watchdog"] = "The watchdog package is not installed."
             return
+        from services.api.app.canary import CANARY
+
         monitor = self
 
         class Handler(FileSystemEventHandler):
             def on_created(self, event):  # noqa: N802
                 if not event.is_directory:
+                    CANARY.notify(event.src_path)
                     monitor.enqueue(event.src_path, "created")
 
             def on_modified(self, event):  # noqa: N802
                 if not event.is_directory:
+                    CANARY.notify(event.src_path)
                     monitor.enqueue(event.src_path, "modified")
 
             def on_moved(self, event):  # noqa: N802
                 if not event.is_directory:
+                    CANARY.notify(event.src_path, event.dest_path)
                     monitor.enqueue(event.dest_path, "renamed")
+
+            def on_deleted(self, event):  # noqa: N802
+                if not event.is_directory:
+                    CANARY.notify(event.src_path)
 
         observer = Observer()
         handler = Handler()
@@ -643,11 +655,12 @@ class LiveMonitor:
 
     def process_paths(self, items: list[tuple[str, str]], *, source: str = "Live protection") -> list[dict[str, Any]]:
         from engine.scanner import scan_path
+        from services.api.app.canary import CANARY
 
         batch: list[dict[str, Any]] = []
         for raw, op in items:
             path = Path(raw)
-            if is_ignored(path):
+            if is_ignored(path) or CANARY.is_decoy(path):  # decoys have their own check (canary.py)
                 continue
             try:
                 if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_LIVE_BYTES:
@@ -734,6 +747,7 @@ class LiveMonitor:
             "relative_path": item.get("relative_path") or item.get("name"),
             "folder": folder,
             "risk": int(item.get("risk") or 0),
+            "probability": file_probability(int(item.get("risk") or 0)) if kind in ("file", "watch", "upload", "scan") else None,
             "severity": item.get("severity") or "low",
             "verdict": item.get("verdict") or "",
             "entropy": item.get("entropy"),
@@ -756,7 +770,7 @@ class LiveMonitor:
         with self._lock:
             self.feed.appendleft(entry)
             self.last_event_at = entry["at"]
-        if entry["kind"] in ("file", "watch", "upload", "scan") and entry["path"]:
+        if entry["kind"] in ("file", "watch", "upload", "scan", "decoy") and entry["path"]:
             try:
                 FILE_CHECKS.add(entry)
             except Exception:
@@ -843,7 +857,10 @@ class LiveMonitor:
         if problem:
             raise ValueError(problem)
         report = scan_folder(Path(resolved))
-        files = list(report.get("files", []))
+        from services.api.app.canary import CANARY
+
+        # The platform's own stores (backups, quarantine) and the decoys are not somebody's files.
+        files = [f for f in report.get("files", []) if not is_ignored(Path(str(f.get("path") or ""))) and not CANARY.is_decoy(str(f.get("path") or ""))]
         flagged = [f for f in files if int(f["risk"]) >= 25]
         ACTIVITY.add(len(files), len(flagged))
         for item in flagged:
@@ -888,6 +905,17 @@ class LiveMonitor:
         with self._lock:
             items = [item for item in self.feed if item["at"] > since and item["risk"] >= min_risk]
         return items[:limit]
+
+
+def file_probability(risk: int) -> float | None:
+    """The calibrated probability shown next to a file's risk score (extra information; no decision uses it)."""
+    try:
+        from engine.ml.calibration import probability_for
+
+        return probability_for(risk)
+    except Exception:
+        logger.exception("risk calibration unavailable")
+        return None
 
 
 def _severity(risk: int) -> str:

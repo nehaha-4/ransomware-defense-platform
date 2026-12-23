@@ -98,6 +98,35 @@ export async function recoverAll(): Promise<{ restored: number; summary: string;
   return json('/api/backups/recover-all', { method: 'POST' })
 }
 
+// ------------------------------------------------------------------ second copy (USB drive or cloud folder)
+export type ExternalStatus = {
+  configured: boolean; connected: boolean; path: string | null; folder?: string; kind: string | null; local_bytes: number
+  same_disk?: boolean; cloud?: boolean; free_bytes?: number | null; last_copy_at?: number | null; up_to_date?: boolean
+  last_check?: { at: number; good: number; damaged: number; missing: number } | null
+  job: { name: string; done: number; total: number } | null; error: string | null
+}
+export type ExternalSuggestion = { path: string; kind: string; free_bytes: number | null }
+export async function getExternal(): Promise<ExternalStatus> {
+  if (isDemoMode()) {
+    const now = Date.now() / 1000
+    return { configured: true, connected: true, path: 'E:\\', folder: 'E:\\RDP-Backups', kind: 'USB drive', local_bytes: 190_000_000, free_bytes: 28 * 1024 ** 3, last_copy_at: now - 900, up_to_date: true, last_check: { at: now - 800, good: 530, damaged: 0, missing: 0 }, job: null, error: null }
+  }
+  return json<ExternalStatus>('/api/backups/external')
+}
+export async function getExternalSuggestions(): Promise<ExternalSuggestion[]> {
+  if (isDemoMode()) return []
+  return (await json<{ items: ExternalSuggestion[] }>('/api/backups/external/suggestions')).items
+}
+async function externalCall<T>(path: string, init: RequestInit): Promise<T> {
+  if (isDemoMode()) throw new Error(DEMO_ONLY)
+  return json<T>(`/api/backups/external${path}`, init)
+}
+export const chooseExternal = (path: string) => externalCall<ExternalStatus>('', { method: 'PUT', body: JSON.stringify({ path }) })
+export const forgetExternal = () => externalCall<ExternalStatus>('', { method: 'DELETE' })
+export const copyExternal = () => externalCall<{ copied: number; bytes: number }>('/copy', { method: 'POST' })
+export const checkExternal = () => externalCall<{ good: number; damaged: number; missing: number }>('/check', { method: 'POST' })
+export const loadExternal = () => externalCall<{ files_added: number; copied: number }>('/load', { method: 'POST' })
+
 // ------------------------------------------------------------------ notifications
 export type NotifySettings = {
   min_risk: number

@@ -43,11 +43,24 @@ def _train() -> None:
     try:
         model = file_model.train_and_evaluate(seed=int(time.time()) % 100000)
         file_model.save_model(model)
+        # New model, new risk scores: measure the probabilities again (fewer files than the bundled table, about a minute).
+        from engine.ml import calibration
+
+        calibration.save(calibration.build(fit_files=500, check_files=250))
     except Exception as exc:  # pragma: no cover - reported to the page
         _TRAINING["error"] = str(exc)
     finally:
         _TRAINING["running"] = False
         _TRAINING["finished_at"] = time.time()
+
+
+@router.get("/calibration")
+def risk_calibration() -> dict[str, Any]:
+    """How the 0-100 risk score maps to a probability, and how well that held on separate test files."""
+    from engine.ml import calibration
+
+    table = calibration.load()
+    return {"available": table is not None, **(table or {})}
 
 
 @router.post("/retrain")

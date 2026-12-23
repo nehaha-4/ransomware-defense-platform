@@ -32,6 +32,8 @@ from engine.monitoring.net.packet_capture import PacketCaptureError
 from services.api.app.api_extras import router as extras_router
 from services.api.app.api_ml import router as ml_router
 from services.api.app.backup import BACKUP
+from services.api.app.canary import CANARY
+from services.api.app.external_backup import EXTERNAL
 
 logger = logging.getLogger(__name__)
 FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
@@ -46,12 +48,16 @@ async def lifespan(_app: FastAPI):
         if os.environ.get("RDP_LIVE_MONITOR", "1") == "1":
             LIVE.start()
             BACKUP.start(LIVE.monitored_roots)
+            CANARY.start()
+            EXTERNAL.start()
         logger.info("standalone mode: SQLite database ready, folder detector started")
     yield
     if is_standalone():
         WORKER.stop()
         LIVE.stop()
         BACKUP.stop()
+        CANARY.stop()
+        EXTERNAL.stop()
     try:
         shutdown_packet_capture()
     except PacketCaptureError:
@@ -64,7 +70,7 @@ app = FastAPI(
         "threat response, audit trail, live file scanner, role-based access "
         "and the defender negotiation simulator."
     ),
-    version="2.6.0",
+    version="2.7.0",
     lifespan=lifespan,
 )
 

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { getFileChecks, getLiveStatus, STATE_LABEL, STATE_STYLE, timeAgo, type FileCheck, type FileChecksResult, type FileCondition, type LiveStatus } from '../lib/live'
 import { usePreferences } from '../lib/preferences'
-import { RiskCell } from './TableBits'
+import { ProbabilityNote, RiskCell } from './TableBits'
 
 const POLL = 2000
 const CONDITIONS: Array<{ key: 'all' | FileCondition; label: string }> = [
@@ -17,7 +17,7 @@ const CONDITION_STYLE: Record<FileCondition, string> = {
   ransomware: 'bg-red-500/20 text-red-300 ring-red-500/40',
 }
 const CONDITION_LABEL: Record<FileCondition, string> = { safe: 'Safe', suspicious: 'Suspicious', ransomware: 'Ransomware' }
-const HOW: Record<string, string> = { file: 'Real-time', watch: 'Watch folder', upload: 'Upload', scan: 'Folder scan' }
+const HOW: Record<string, string> = { file: 'Real-time', watch: 'Watch folder', upload: 'Upload', scan: 'Folder scan', decoy: 'Decoy file' }
 
 function reasonFor(item: FileCheck): string {
   if (item.indicators.length > 0) return item.indicators.join(', ')
@@ -138,7 +138,7 @@ export default function FileChecksPanel() {
                 <td className="px-3 py-2">
                   <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold ring-1 ring-inset ${CONDITION_STYLE[item.condition]}`}>{CONDITION_LABEL[item.condition]}</span>
                 </td>
-                <td className="px-3 py-2"><RiskCell risk={item.risk} /></td>
+                <td className="px-3 py-2"><RiskCell risk={item.risk} /><ProbabilityNote value={item.probability} /></td>
                 <td className="px-3 py-2 text-xs text-gray-300">
                   <div className="line-clamp-2 break-words" title={reasonFor(item)}>{reasonFor(item)}</div>
                   <div className="text-[11px] text-gray-500 truncate">
@@ -165,7 +165,7 @@ export default function FileChecksPanel() {
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-[11px] text-gray-500">Conditions: Safe = risk 0–24 · Suspicious = 25–74 · Ransomware = 75–100. The newest 5,000 checks are kept in data\file_checks.jsonl, so this history survives a restart.</p>
+      <p className="mt-2 text-[11px] text-gray-500">Conditions: Safe = risk 0–24 · Suspicious = 25–74 · Ransomware = 75–100. "Chance" is the estimated probability for that score, measured on generated test files. The newest 5,000 checks are kept in data\file_checks.jsonl, so this history survives a restart.</p>
     </section>
   )
 }

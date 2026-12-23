@@ -14,7 +14,8 @@ Indicators (each one is reported with its evidence and points):
 * a ransom-note file name or ransom-note wording;
 * (folder only) a burst of many high-entropy files changed within two minutes.
 
-The score is an evidence index from 0 to 100, not a probability. Nothing is
+The score is an evidence index from 0 to 100, not a probability (engine/ml/
+calibration.py estimates one and shows it next to the score). Nothing is
 modified, moved or deleted.
 """
 

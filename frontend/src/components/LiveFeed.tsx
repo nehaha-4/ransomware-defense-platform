@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import Badge from './Badge'
+import { ProbabilityNote } from './TableBits'
 import { getLiveFeed, getLiveStatus, STATE_LABEL, STATE_STYLE, timeAgo, type LiveFeedItem, type LiveStatus } from '../lib/live'
 import { useRole } from '../lib/role'
 
 const POLL = 2000
-const KIND_LABEL: Record<string, string> = { file: 'Real-time', watch: 'Watch folder', upload: 'Upload', scan: 'Folder scan', process: 'Process', network: 'Network' }
+const KIND_LABEL: Record<string, string> = { file: 'Real-time', watch: 'Watch folder', upload: 'Upload', scan: 'Folder scan', process: 'Process', network: 'Network', decoy: 'Decoy file' }
 
 /** Live stream of every file change the protection engine checked on this PC. */
 export default function LiveFeed() {
@@ -91,7 +92,7 @@ export default function LiveFeed() {
                     <div className={`font-medium truncate max-w-[240px] ${threat ? 'text-rose-200' : 'text-gray-200'}`} title={item.name}>{item.name}</div>
                     <div className="text-[11px] text-gray-500 truncate max-w-[240px]" title={item.relative_path}>{item.folder ? `${item.folder} › ` : ''}{item.relative_path !== item.name ? item.relative_path : ''}</div>
                   </td>
-                  <td className="px-3 py-2"><Badge severity={item.severity}>{item.risk}</Badge></td>
+                  <td className="px-3 py-2"><Badge severity={item.severity}>{item.risk}</Badge><ProbabilityNote value={item.probability} /></td>
                   <td className="px-3 py-2 hidden sm:table-cell text-xs tabular-nums" title={item.ml?.reasons.join('; ')}>
                     {item.ml ? <span className={item.ml.probability >= 0.5 ? 'text-rose-300 font-semibold' : 'text-emerald-300'}>{Math.round(item.ml.probability * 100)}%</span> : <span className="text-gray-600">—</span>}
                   </td>

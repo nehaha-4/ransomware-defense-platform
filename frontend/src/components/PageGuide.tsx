@@ -41,7 +41,7 @@ export const GUIDES: Record<string, Guide> = {
   },
   protection: {
     what: 'The administrator\'s live control room. The system analyses every threat by itself and decides: quarantine, hold for review, keep monitoring or release. You can override any decision.',
-    how: ['Critical threats are isolated within seconds, even when nobody is watching.', 'Uncertain cases wait for a person, so a false alarm never deletes anyone\'s work.', 'Every decision shows its reasons and a full history of who did what.'],
+    how: ['Critical threats are isolated within seconds, even when nobody is watching.', 'Uncertain cases wait for a person, so a false alarm never deletes anyone\'s work.', 'Every decision shows its reasons and a full history of who did what.', 'Decoy files are tripwires: nobody should change them, so one touched decoy is a critical alert.'],
     tip: 'Release restores the exact original file (its SHA-256 hash is checked). Delete is permanent.',
   },
   host: {
@@ -56,7 +56,7 @@ export const GUIDES: Record<string, Guide> = {
   },
   backups: {
     what: 'Clean copies of every file in the watched folders, and one-click recovery of files that ransomware encrypted or deleted.',
-    how: ['Even if ransomware gets a file, the last good version is kept here and can be put back in seconds.', 'Every change is backed up live, plus a full snapshot at start-up and every 6 hours.', 'Encrypted or suspicious files are never backed up, so they cannot overwrite a good copy.'],
+    how: ['Even if ransomware gets a file, the last good version is kept here and can be put back in seconds.', 'Every change is backed up live, plus a full snapshot at start-up and every 6 hours.', 'Encrypted or suspicious files are never backed up, so they cannot overwrite a good copy.', 'A second copy on a USB drive or in a cloud folder is used by itself if the copy on this PC is lost.'],
     tip: '"Recover all affected files" restores every file that live protection quarantined or removed.',
   },
   audit: {

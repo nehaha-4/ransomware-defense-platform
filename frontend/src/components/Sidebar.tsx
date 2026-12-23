@@ -54,7 +54,7 @@ export default function Sidebar() {
       </nav>
       <div className="px-6 py-4 text-[11px] text-gray-500 border-t border-gray-800">
         <span className={role === 'admin' ? 'text-amber-300 font-semibold' : 'text-violet-300 font-semibold'}>{role === 'admin' ? 'Administrator console' : 'User view (read-only)'}</span>
-        <span> · v2.6 · Defensive use only</span>
+        <span> · v2.7 · Defensive use only</span>
       </div>
     </aside>
   )

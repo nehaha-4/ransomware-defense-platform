@@ -209,6 +209,8 @@ class ProtectionManager:
         risk = int(item.get("risk") or 0)
         if risk < MONITOR_RISK:
             return None
+        from services.api.app.live_monitor import file_probability
+
         released = self._released_match(item)
         if released is not None:
             return released
@@ -229,6 +231,7 @@ class ProtectionManager:
             "indicators": [ind.get("title") for ind in item.get("indicators", [])],
             "process": item.get("process"),
             "ml": item.get("ml"),
+            "probability": None if any(ind.get("id") == "decoy_file" for ind in item.get("indicators", [])) else file_probability(risk),
             "risk_event_id": risk_event_id,
             "state": action,
             "decision": {"action": action, "by": "automatic", "mode": mode, "reasons": reasons, "at": _now()},
@@ -530,10 +533,11 @@ def contain_case(session, case_id, *, operator: str) -> dict[str, Any]:
                         "detail": "Simulation mode: clean copies would be restored from the backup."})
     else:
         from services.api.app.backup import BACKUP
+        from services.api.app.canary import CANARY
 
         restored, missing, failed = [], [], []
         for threat in threats:
-            if threat["state"] not in {"quarantined", "deleted"} or str(threat.get("path") or "").startswith("upload://"):
+            if threat["state"] not in {"quarantined", "deleted"} or str(threat.get("path") or "").startswith("upload://") or CANARY.is_decoy_copy(threat["path"]):
                 continue
             outcome = BACKUP.recover_for(threat["path"])
             if outcome["status"] in {"succeeded", "not_needed"}:

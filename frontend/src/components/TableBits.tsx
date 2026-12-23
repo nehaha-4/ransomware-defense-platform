@@ -79,6 +79,17 @@ export function RiskCell({ risk, confidence }: { risk?: number | null; confidenc
   )
 }
 
+export const PROBABILITY_HELP = 'Estimated chance that a file with this risk score is ransomware. Measured on our own generated test files, not on real attacks. The risk score decides what happens, not this number.'
+export function formatProbability(p: number): string {
+  return p < 0.01 ? 'under 1%' : p > 0.99 ? 'over 99%' : `${Math.round(p * 100)}%`
+}
+
+/** The calibrated probability under a risk score; nothing for alerts that have none (decoy, process, network). */
+export function ProbabilityNote({ value, label = 'chance' }: { value?: number | null; label?: string }) {
+  if (value == null) return null
+  return <div className="mt-1 text-[11px] text-gray-400 tabular-nums whitespace-nowrap" title={PROBABILITY_HELP}>{formatProbability(value)} {label}</div>
+}
+
 /** First signal in readable words + "+N more"; the full list is in the tooltip. */
 export function SignalsCell({ signals, sub }: { signals: string[]; sub?: string }) {
   return (

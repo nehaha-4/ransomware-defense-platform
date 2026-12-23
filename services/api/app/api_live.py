@@ -43,6 +43,26 @@ def live_status() -> dict[str, object]:
     return status
 
 
+@router.get("/api/live/decoys")
+def decoy_status() -> dict[str, object]:
+    """The decoy (canary) files and whether anything touched them."""
+    from services.api.app.canary import CANARY
+
+    return CANARY.status()
+
+
+@router.post("/api/live/decoys/{action}")
+def decoy_action(action: Literal["place", "remove"]) -> dict[str, object]:
+    from services.api.app.canary import CANARY
+
+    if action == "remove":
+        return CANARY.remove()
+    folders = [f for f in LIVE.config.get("folders", []) if f in LIVE.watching]
+    if not folders:
+        raise HTTPException(status_code=409, detail="No folder is being watched. Add one in Settings first.")
+    return CANARY.place(folders)
+
+
 @router.get("/api/live/activity")
 def live_activity() -> dict[str, object]:
     from services.api.app.live_monitor import ACTIVITY

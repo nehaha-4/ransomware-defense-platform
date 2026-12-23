@@ -20,6 +20,8 @@ export type LiveFeedItem = {
   relative_path: string
   folder: string
   risk: number
+  /** Calibrated probability for this risk score (files only). */
+  probability?: number | null
   severity: 'critical' | 'high' | 'medium' | 'low'
   verdict: string
   entropy: number | null
@@ -52,6 +54,7 @@ export type ThreatEntry = {
   process_action: { status: string; detail: string } | null
   history: HistoryEntry[]
   ml?: { probability: number; label: string; reasons: string[] } | null
+  probability?: number | null
   backup?: { available: boolean; original_path: string | null; backed_up_at: number | null }
   recovery?: { status: string; detail: string; path?: string } | null
 }
@@ -249,6 +252,24 @@ export async function actOnThreat(id: string, action: ThreatAction): Promise<Thr
   }
   return json<ThreatEntry>(`/api/protection/threats/${encodeURIComponent(id)}/${action}`, { method: 'POST' })
 }
+
+// ------------------------------------------------------------------ decoy files
+export type Decoy = { path: string; folder: string; name: string; placed_at: number; state: 'armed' | 'tripped'; tripped_at: number | null; what: string | null; available: boolean }
+export type DecoyStatus = { items: Decoy[]; counts: Record<string, number>; per_folder: number; last_check: number | null; running: boolean; skipped?: string[] }
+export async function getDecoys(): Promise<DecoyStatus> {
+  if (isDemoMode()) {
+    const items = ['Desktop', 'Documents'].flatMap(f => ['!_Account_Details.txt', '0_Salary_List_2026.csv', 'zz_Family_Documents_List.txt'].map((name): Decoy => ({
+      path: `C:\\Users\\demo\\${f}\\${name}`, folder: `C:\\Users\\demo\\${f}`, name, placed_at: now() - 86400, state: 'armed', tripped_at: null, what: null, available: true })))
+    return { items, counts: { armed: items.length, tripped: 0 }, per_folder: 3, last_check: now() - 2, running: true }
+  }
+  return json<DecoyStatus>('/api/live/decoys')
+}
+async function decoyAction(action: 'place' | 'remove'): Promise<DecoyStatus> {
+  if (isDemoMode()) throw new Error('Decoy files need the real backend (turn Demo mode off).')
+  return json<DecoyStatus>(`/api/live/decoys/${action}`, { method: 'POST' })
+}
+export const placeDecoys = () => decoyAction('place')
+export const removeDecoys = () => decoyAction('remove')
 
 export async function saveLiveFolders(folders: string[], enabled = true): Promise<LiveStatus> {
   if (isDemoMode()) throw new Error('Folder settings need the real backend (turn Demo mode off).')

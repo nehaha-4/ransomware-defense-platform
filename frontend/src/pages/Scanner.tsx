@@ -6,6 +6,7 @@ import { axisProps, CHART, SEVERITY_COLOR, tooltipProps } from '../components/ch
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import StatusCard from '../components/StatusCard'
+import { formatProbability, PROBABILITY_HELP } from '../components/TableBits'
 import { usePreferences } from '../lib/preferences'
 import { useRole } from '../lib/role'
 import { Link } from 'react-router-dom'
@@ -72,6 +73,12 @@ function ResultCard({ result }: { result: ScanResult }) {
               Recorded as a live detection. See it on the <Link className="underline" to="/">Dashboard</Link>, <Link className="underline" to="/detection">Threat Detection</Link> and <Link className="underline" to="/alerts">Alert Center</Link>, or <Link className="underline" to="/negotiation">negotiate against it</Link>.
             </div>
           ) : result.recorded ? <div className="mt-2 text-xs text-gray-400">Logged on the File Entropy page. Not suspicious enough to raise a detection.</div> : null}
+          {result.probability != null ? (
+            <div className="mt-2 text-xs text-gray-300" title={PROBABILITY_HELP} data-testid="probability">
+              Estimated probability of ransomware: <span className="font-semibold text-white">{formatProbability(result.probability)}</span>
+              <span className="text-gray-500"> (from the risk score, measured on generated test files)</span>
+            </div>
+          ) : null}
           <div className="mt-3"><EntropyBar entropy={result.entropy} /></div>
           {result.ml ? (
             <div className="mt-2 text-xs" data-testid="ml-opinion">

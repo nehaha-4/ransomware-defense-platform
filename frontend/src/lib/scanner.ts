@@ -28,6 +28,8 @@ export type ScanResult = {
   uploaded_by?: string | null
   /** Second opinion from the random-forest model (backend scans only). */
   ml?: { probability: number; label: string; reasons: string[] } | null
+  /** Calibrated probability for this risk score (backend scans only). */
+  probability?: number | null
 }
 export type WatchReport = {
   available: boolean

@@ -70,7 +70,7 @@ function writeJson(key: string, value: unknown) {
 export function alertFromRiskEvent(event: RiskEvent): OperatorAlert {
   const severity = severityForRisk(event.risk)
   const planes = Array.from(new Set(event.signal_details.map(signal => signal.source)))
-  const title = planes.includes('filesystem') && planes.length > 1
+  const title = event.contributing_signals.includes('decoy_file_touched') ? 'Decoy file touched: possible ransomware' : planes.includes('filesystem') && planes.length > 1
     ? 'Possible ransomware behaviour'
     : planes.includes('filesystem') ? 'Suspicious file activity'
       : planes.includes('network') ? 'Unusual network activity'

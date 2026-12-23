@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
 import PageGuide from '../components/PageGuide'
 import Badge from '../components/Badge'
+import DecoyCard from '../components/DecoyCard'
+import { formatProbability, PROBABILITY_HELP } from '../components/TableBits'
 import {
   actOnThreat, getLiveStatus, getThreatQueue, MODE_INFO, scanFolderNow, setProtectionMode, STATE_LABEL, STATE_STYLE, timeAgo,
   type LiveStatus, type ProtectionMode, type ThreatAction, type ThreatEntry,
@@ -52,6 +54,7 @@ function ThreatCard({ threat, busy, onAct }: { threat: ThreatEntry; busy: boolea
             <Badge severity={threat.severity}>{threat.risk}/100</Badge>
             <StateChip state={threat.state} />
             <span className="font-semibold text-white break-all">{threat.name}</span>
+            {threat.probability != null ? <span className="text-xs text-gray-400" title={PROBABILITY_HELP}>{formatProbability(threat.probability)} estimated probability</span> : null}
           </div>
           <div className="text-xs text-gray-400 mt-1 break-all">{threat.path}</div>
           <div className="text-sm text-gray-300 mt-2">
@@ -252,6 +255,8 @@ export default function LiveProtection() {
         <Counter label="Suspicious commands" value={status?.process_sampler.commands_flagged ?? 0} tone="text-violet-300" />
       </div>
 
+      <DecoyCard />
+
       <div className="grid gap-5 xl:grid-cols-[1fr_340px]">
         <section>
           <div className="flex flex-wrap gap-2 mb-3">
@@ -302,6 +307,7 @@ export default function LiveProtection() {
             <p><span className="text-amber-300 font-semibold">Risk 50-74:</span> held for an administrator.</p>
             <p><span className="text-sky-300 font-semibold">Risk 25-49:</span> monitored and logged.</p>
             <p><span className="text-emerald-300 font-semibold">Benign:</span> released (for example a normal zip or photo).</p>
+            <p><span className="text-rose-300 font-semibold">Decoy touched:</span> always risk 100, because nobody should change a decoy file.</p>
             <p>If the program that wrote the file is identified with high confidence and risk is 90+, it is stopped automatically. System programs are never stopped.</p>
             <p>Process watcher: {status?.process_sampler.running ? `${status.process_sampler.processes} processes, ${status.process_sampler.command_rules} command rules` : 'not running'}.</p>
           </section>

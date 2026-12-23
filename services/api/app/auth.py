@@ -158,6 +158,8 @@ ADMIN_RULES: tuple[tuple[str, str | None], ...] = (
     ("/api/backups/snapshot", "POST"),
     ("/api/backups/restore", "POST"),
     ("/api/backups/recover-all", "POST"),
+    ("/api/backups/external", None),
+    ("/api/live/decoys/", "POST"),
     ("/api/notify/", None),
     ("/api/ml/retrain", "POST"),
     ("/api/reports/incident/", None),

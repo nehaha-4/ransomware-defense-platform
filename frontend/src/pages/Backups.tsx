@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import PageHeader from '../components/PageHeader'
 import PageGuide from '../components/PageGuide'
+import ExternalBackupCard from '../components/ExternalBackupCard'
 import { backupNow, formatBytes, getBackupFiles, getBackupStatus, recoverAll, restoreBackup, type BackupFile, type BackupStatus } from '../lib/extras'
 import { timeAgo } from '../lib/live'
 
@@ -71,6 +72,8 @@ export default function Backups() {
           <div className="text-[11px] text-gray-500 mt-1">of {formatBytes(status?.limit_bytes ?? 0)}</div>
         </div>
       </div>
+
+      <ExternalBackupCard />
 
       <div className="grid gap-5 xl:grid-cols-[1fr_360px]">
         <section className="card p-4">
