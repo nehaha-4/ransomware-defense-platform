@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.7.1 (2026-12-26)
+
+### Fixed
+- File Entropy page: the "Entropy over time" chart printed one time label per file, so they overlapped. It now shows a few evenly spaced times, with the date when the data covers more than one day.
+- Audit Logs help text and the administrator role bar no longer say that records are tamper-evident or that logins are recorded. The platform does neither.
+
 ## 2.7.0 (2026-12-23)
 
 ### Added

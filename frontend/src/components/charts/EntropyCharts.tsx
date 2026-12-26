@@ -3,7 +3,7 @@ import {
   Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis,
 } from 'recharts'
 import type { FileEntropyRecord } from '../../api'
-import { buildEntropyHistogram } from '../../lib/metrics'
+import { buildEntropyHistogram, buildTimeAxis } from '../../lib/metrics'
 import ChartCard, { ChartEmpty } from './ChartCard'
 import { axisProps, CHART, SERIES, SEVERITY_COLOR, tooltipProps } from './theme'
 
@@ -15,6 +15,7 @@ export default function EntropyCharts({ items }: { items: FileEntropyRecord[] })
     .map(item => ({ t: Date.parse(item.timestamp), entropy: item.entropy_after, path: item.path, event: item.event, delta: item.entropy_delta }))
     .filter((point): point is { t: number; entropy: number; path: string; event: string; delta: number | null } => Number.isFinite(point.t) && point.entropy != null)
     .sort((a, b) => a.t - b.t), [items])
+  const timeAxis = useMemo(() => buildTimeAxis(points.map(point => point.t)), [points])
   const normal = points.filter(point => point.entropy < HIGH_ENTROPY)
   const high = points.filter(point => point.entropy >= HIGH_ENTROPY)
   const histogram = useMemo(() => buildEntropyHistogram(items.map(item => item.entropy_after), HIGH_ENTROPY), [items])
@@ -30,8 +31,8 @@ export default function EntropyCharts({ items }: { items: FileEntropyRecord[] })
             <ResponsiveContainer width="100%" height="100%">
               <ScatterChart margin={{ top: 8, right: 16, bottom: 0, left: -16 }}>
                 <CartesianGrid stroke={CHART.grid} strokeDasharray="2 4" />
-                <XAxis type="number" dataKey="t" domain={['dataMin', 'dataMax']} scale="time" {...axisProps}
-                  tickFormatter={(value: number) => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} />
+                <XAxis type="number" dataKey="t" domain={timeAxis.domain} ticks={timeAxis.ticks} scale="time" {...axisProps}
+                  minTickGap={12} tickFormatter={timeAxis.format} />
                 <YAxis type="number" dataKey="entropy" domain={[0, 8]} ticks={[0, 2, 4, 6, 8]} {...axisProps} />
                 <ZAxis range={[36, 36]} />
                 <ReferenceLine y={HIGH_ENTROPY} stroke={SEVERITY_COLOR.critical} strokeDasharray="4 4"

@@ -60,8 +60,8 @@ export const GUIDES: Record<string, Guide> = {
     tip: '"Recover all affected files" restores every file that live protection quarantined or removed.',
   },
   audit: {
-    what: 'A tamper-evident record of every security action: detections, containment, releases, logins and setting changes.',
-    how: ['Shows exactly who did what and when, which is needed for an incident report.', 'Records are chained with hashes so a changed or removed entry is detected.'],
+    what: 'A saved history of what the platform found on this PC: the files it checked, the threats it detected and the response decisions it made.',
+    how: ['Each detection shows its time, risk score and the signals behind it, which helps when writing an incident report.', 'Response decisions show whether the action was really carried out. Click a row for the full detail.'],
   },
   negotiation: {
     what: 'A training simulator for ransomware negotiation. An attacker persona with its own goals, deadlines and tricks talks to you in real time.',

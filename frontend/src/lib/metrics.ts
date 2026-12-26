@@ -97,3 +97,46 @@ export function buildEntropyHistogram(values: Array<number | null>, highThreshol
   }
   return bins
 }
+
+const MINUTE = 60_000
+const TIME_STEPS = [
+  1000, 5000, 15_000, 30_000, MINUTE, 2 * MINUTE, 5 * MINUTE, 10 * MINUTE, 15 * MINUTE, 30 * MINUTE,
+  HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 7 * DAY, 14 * DAY, 30 * DAY, 90 * DAY, 365 * DAY,
+]
+
+export type TimeAxis = { domain: [number, number]; ticks: number[]; format: (value: number) => string }
+
+/** A time axis with a few round, evenly spaced local times (never one label per data point). */
+export function buildTimeAxis(times: number[], maxTicks = 5): TimeAxis {
+  const valid = times.filter(Number.isFinite)
+  let from = valid.reduce((a, b) => Math.min(a, b), Infinity)
+  let to = valid.reduce((a, b) => Math.max(a, b), -Infinity)
+  if (valid.length === 0) from = to = 0
+  // A small margin keeps the first and last dots off the chart edge.
+  const margin = Math.max((to - from) * 0.02, 1000)
+  from -= margin
+  to += margin
+
+  // Day labels ("25 Dec") are short, so a few more of them fit than full date-and-time labels.
+  const step = TIME_STEPS.find(size => (to - from) / size <= (size >= DAY ? maxTicks + 2 : maxTicks)) ?? Math.ceil((to - from) / maxTicks / DAY) * DAY
+  const start = new Date(from)
+  start.setHours(0, 0, 0, 0)
+  const ticks: number[] = []
+  if (step >= DAY) {
+    for (const day = start; day.getTime() <= to; day.setDate(day.getDate() + step / DAY)) {
+      if (day.getTime() >= from) ticks.push(day.getTime())
+    }
+  } else {
+    for (let t = start.getTime() + Math.ceil((from - start.getTime()) / step) * step; t <= to; t += step) ticks.push(t)
+  }
+
+  const severalDays = new Date(from).toDateString() !== new Date(to).toDateString()
+  const format = (value: number) => {
+    const date = new Date(value)
+    const day = date.toLocaleDateString([], { day: 'numeric', month: 'short' })
+    if (step >= DAY) return day
+    const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', ...(step < MINUTE ? { second: '2-digit' } : {}) })
+    return severalDays ? `${day}, ${time}` : time
+  }
+  return { domain: [from, to], ticks, format }
+}

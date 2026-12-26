@@ -41,7 +41,7 @@ export default function RoleBanner() {
             <div className="text-gray-400 mb-0.5">{admin ? 'Only administrators can' : 'You can'}</div>
             <ul className="space-y-0.5 text-gray-300">
               {(admin
-                ? ['Stop a suspicious program and quarantine files (Live Protection)', 'Approve or block responses (Response & Prevention)', 'Recover files from clean backups (Backup & Recovery)', 'Read the tamper-evident Audit Logs and manage Users & Roles', 'Change alert channels, watched folders and Demo mode']
+                ? ['Stop a suspicious program and quarantine files (Live Protection)', 'Approve or block responses (Response & Prevention)', 'Recover files from clean backups (Backup & Recovery)', 'Read the Audit Logs and manage Users & Roles', 'Change alert channels, watched folders and Demo mode']
                 : ['See live threats, risk scores and the "Why?" evidence', 'Scan or test a file in the Live Scanner', 'View File Entropy, Host (processes) and Network pages', 'Acknowledge alerts and download PDF reports']
               ).map(item => <li key={item} className="flex gap-1.5"><Icon name="check" className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${admin ? 'text-amber-300' : 'text-violet-300'}`} />{item}</li>)}
             </ul>

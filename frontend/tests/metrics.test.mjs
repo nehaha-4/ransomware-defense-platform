@@ -59,6 +59,28 @@ test('entropy histogram bins values and flags the high band', () => {
   assert.equal(bins[15].high, true)
 })
 
+test('time axis shows a few sorted, evenly spaced labels for any range', () => {
+  const start = new Date(2026, 11, 25, 0, 25).getTime()
+  for (const span of [0, 40_000, 5 * 60_000, 3_600_000, 11 * 3_600_000, 35 * 3_600_000, 5 * 86_400_000, 9 * 86_400_000, 800 * 86_400_000]) {
+    // Unsorted input with many points, like normal and high-entropy events together.
+    const times = Array.from({ length: 200 }, (_, i) => start + span * ((i * 37) % 200) / 199)
+    const axis = metrics.buildTimeAxis(times)
+    assert.ok(axis.ticks.length >= 1 && axis.ticks.length <= 8, `${span}: ${axis.ticks.length} ticks`)
+    assert.deepEqual(axis.ticks, [...axis.ticks].sort((a, b) => a - b))
+    assert.equal(new Set(axis.ticks.map(axis.format)).size, axis.ticks.length)
+    assert.ok(axis.ticks.every(t => t >= axis.domain[0] && t <= axis.domain[1]))
+  }
+  assert.deepEqual(metrics.buildTimeAxis([]).ticks.filter(t => !Number.isFinite(t)), [])
+})
+
+test('time axis names the day only when the data covers more than one', () => {
+  const at = (day, hour) => new Date(2026, 11, day, hour).getTime()
+  const oneDay = metrics.buildTimeAxis([at(25, 9), at(25, 17)])
+  const twoDays = metrics.buildTimeAxis([at(25, 9), at(26, 17)])
+  assert.ok(!oneDay.format(oneDay.ticks[0]).includes('25'))
+  assert.ok(twoDays.format(twoDays.ticks[0]).includes('25'))
+})
+
 test('alert selection only returns new events at or above the threshold', () => {
   const seen = new Set(['old'])
   const fresh = alerts.selectNewAlertEvents([ev('old', '', 95), ev('new-high', '', 60), ev('new-low', '', 20)], seen, 50)
