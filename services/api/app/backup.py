@@ -33,7 +33,6 @@ logger = logging.getLogger(__name__)
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_FILES_PER_FOLDER = 3000
 # Pause between files during a snapshot so the web server stays responsive.
-BACKGROUND_PAUSE_SECONDS = 0.005
 # The first snapshot waits until the start-up scan has had time to finish.
 FIRST_SNAPSHOT_DELAY_SECONDS = 45
 MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
@@ -104,6 +103,10 @@ class BackupManager:
         tmp = self._index_file().with_suffix(".tmp")
         tmp.write_text(json.dumps(self._load()), encoding="utf-8")
         os.replace(tmp, self._index_file())
+
+    def save(self) -> None:
+        with self._lock:
+            self._save()
 
     def reset_cache(self) -> None:
         with self._lock:
@@ -203,7 +206,7 @@ class BackupManager:
     def snapshot(self, folders: list[str], *, reason: str = "manual") -> dict[str, Any]:
         from engine.scanner import scan_path
         from services.api.app.canary import CANARY
-        from services.api.app.live_monitor import is_ignored
+        from services.api.app.live_monitor import LIVE, is_ignored
 
         started = time.time()
         self.running_snapshot = True
@@ -243,7 +246,7 @@ class BackupManager:
                             with self._lock:
                                 self._save()
                             pending = 0
-                        time.sleep(BACKGROUND_PAUSE_SECONDS)
+                        LIVE.step_aside()
         finally:
             with self._lock:
                 self._save()

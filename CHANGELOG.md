@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.8.2 (2026-12-26)
+
+### Changed
+- **Faster on Windows.** The list of running programs now comes from one system call instead of one question per program (new `services/api/app/process_io.py`), so finding the program behind an attack no longer takes seconds. Start-up scans and backups wait while live files are being checked.
+
 ## 2.8.1 (2026-12-26)
 
 ### Fixed

@@ -361,6 +361,7 @@ class ProcessSampler:
         self._names: dict[tuple[int, float], tuple[str, str | None]] = {}
         self.recent: deque[dict[str, Any]] = deque(maxlen=400)
         self.processes = 0
+        self.sample_ms: float | None = None
         self.last_sample: float | None = None
         self.commands_flagged = 0
         self.flagged: dict[int, dict[str, Any]] = {}  # pid -> last ransomware-style command it ran
@@ -407,23 +408,22 @@ class ProcessSampler:
             self._sample(check_commands)
 
     def _sample(self, check_commands: bool) -> None:
+        from services.api.app.process_io import snapshot
+
+        started = time.time()
+        rows = snapshot()
         now = time.time()
         current: dict[int, tuple[float, int]] = {}
-        count = 0
-        for proc in psutil.process_iter():
-            count += 1
-            pid = proc.pid
-            created = _safe(proc.create_time) or 0.0
+        for pid, created, name, written in rows:
             key = (pid, round(created, 2))
             if key not in self._seen:
                 self._seen.add(key)
                 if check_commands:
-                    self.check_process(proc)
-            try:
-                io = proc.io_counters()  # type: ignore[attr-defined]
-                # Linux: write_chars counts writes immediately (write_bytes waits for disk flush). Windows: write_bytes.
-                written = int(getattr(io, "write_chars", None) or io.write_bytes)
-            except (psutil.Error, AttributeError, OSError):
+                    try:
+                        self.check_process(psutil.Process(pid))
+                    except psutil.Error:  # it has ended already
+                        pass
+            if written < 0:
                 continue
             current[pid] = (created, written)
             previous = self._last.get(pid)
@@ -437,14 +437,16 @@ class ProcessSampler:
                 delta = 0
             if delta > 0:
                 if key not in self._names:  # slow on Windows, so only for programs that write, and only once
-                    self._names[key] = (_safe(proc.name) or "?", _safe(proc.exe))
-                name, exe = self._names[key]
-                self.recent.append({"at": now, "pid": pid, "name": name, "exe": exe, "create_time": created, "bytes": delta})
+                    proc = _safe(lambda: psutil.Process(pid))
+                    self._names[key] = (name or _safe(lambda: proc.name()) or "?", _safe(lambda: proc.exe()))
+                label, exe = self._names[key]
+                self.recent.append({"at": now, "pid": pid, "name": label, "exe": exe, "create_time": created, "bytes": delta})
         self._last = current
         if len(self._seen) > 20000:
             self._seen = {(pid, round(c, 2)) for pid, (c, _w) in current.items()}
             self._names = {key: value for key, value in self._names.items() if key in self._seen}
-        self.processes = count
+        self.processes = len(rows)
+        self.sample_ms = round((time.time() - started) * 1000, 1)
         self.last_sample = now
 
     def check_process(self, proc: psutil.Process) -> dict[str, Any] | None:
@@ -683,6 +685,7 @@ class LiveMonitor:
         self._pending: dict[str, tuple[float, float, str]] = {}  # path -> first change, last change, what happened
         self._changes: deque[tuple[float, str]] = deque(maxlen=2000)
         self._damage: deque[tuple[float, str]] = deque(maxlen=2000)
+        self._checking = False
         self._handled: dict[tuple[Any, Any], dict[str, Any]] = {}
         self._trusted: set[tuple[Any, Any]] = set()
         self._worker: threading.Thread | None = None
@@ -730,7 +733,7 @@ class LiveMonitor:
             for folder in self.monitored_roots():
                 if self._stop.is_set():
                     break
-                report = scan_folder(Path(folder), limit=BASELINE_FILES, pause=BACKGROUND_PAUSE_SECONDS)
+                report = scan_folder(Path(folder), limit=BASELINE_FILES, pause=self.step_aside)
                 files = [f for f in report.get("files", []) if not is_ignored(Path(str(f.get("path") or ""))) and not CANARY.is_decoy(str(f.get("path") or ""))]
                 self.files_scanned += len(files)
                 self.baseline["files"] += len(files)
@@ -833,6 +836,13 @@ class LiveMonitor:
         self._changes.append((time.time(), path))
         self._queue.put((path, op))
 
+    def step_aside(self) -> None:
+        """Called by start-up scans and backups between two files: wait while live files need checking."""
+        time.sleep(BACKGROUND_PAUSE_SECONDS)
+        until = time.time() + 30
+        while (self._pending or self._checking) and time.time() < until and not self._stop.is_set():
+            time.sleep(0.1)
+
     def _touched(self, seconds: float) -> list[str]:
         """Different files changed in the last `seconds`."""
         cutoff = time.time() - seconds
@@ -871,10 +881,13 @@ class LiveMonitor:
             due = self._due()
             if not due:
                 continue
+            self._checking = True
             try:
                 self.process_paths([(path, op) for path, op, _busy in due], busy={path for path, _op, busy in due if busy})
             except Exception:
                 logger.exception("live scan batch failed")
+            finally:
+                self._checking = False
 
     # ---------------------------------------------------------------- who is doing this?
     def trust_process(self, proc: dict[str, Any]) -> None:
@@ -962,8 +975,6 @@ class LiveMonitor:
                     item["risk"] = min(100, int(item["risk"]) + 25)
                     item["severity"] = _severity(int(item["risk"]))
             batch.append(item)
-            if int(item["risk"]) < 25:
-                self._backup(path, int(item["risk"]))
         if not batch:
             return []
         checked = time.time()
@@ -973,6 +984,7 @@ class LiveMonitor:
             logger.exception("could not deal with the writing program")
         if time.time() - started > 2:
             logger.warning("slow check: %d files took %.1f s, finding the program behind them %.1f s", len(batch), checked - started, time.time() - checked)
+        self._backup([item for item in batch if int(item["risk"]) < 25])
         ACTIVITY.add(len(batch), sum(1 for item in batch if int(item["risk"]) >= 25))
         folder_of = {item["id"]: self._folder_for(item.get("path") or "") for item in batch}
         for item in batch:
@@ -982,15 +994,26 @@ class LiveMonitor:
             self._add_feed(item, kind="file", folder=folder_of[item["id"]], risk_event_id=created.get(item["id"]))
         return batch
 
-    def _backup(self, path: Path, risk: int) -> None:
+    def _backup(self, items: list[dict[str, Any]]) -> None:
         """Continuous protection: keep the latest clean version of every file that changes."""
-        try:
-            from services.api.app.backup import BACKUP
+        from services.api.app.backup import BACKUP
 
-            if BACKUP.backup_file(path, risk=risk, reason="live"):
-                self.backed_up += 1
-        except Exception:
-            logger.exception("live backup failed")
+        stored = 0
+        for item in items:
+            try:
+                path = Path(str(item["path"]))
+                info = path.stat()
+                if info.st_size != item["size"] or abs(info.st_mtime - float(item["modified_at"])) > 0.001:
+                    continue  # changed again since it was found clean: the next check decides
+                if BACKUP.backup_file(path, risk=int(item["risk"]), reason="live", save=False):
+                    stored += 1
+            except OSError:
+                continue
+            except Exception:
+                logger.exception("live backup failed")
+        if stored:
+            self.backed_up += stored
+            BACKUP.save()  # the list is large, so it is written once for all of them
 
     def _record(self, batch: list[dict[str, Any]], *, source: str) -> dict[str, str]:
         """Store observations; suspicious files become one grouped detection."""
@@ -1173,6 +1196,7 @@ class LiveMonitor:
                 "running": self.sampler.running,
                 "processes": self.sampler.processes,
                 "last_sample": self.sampler.last_sample,
+                "sample_ms": self.sampler.sample_ms,
                 "commands_flagged": self.sampler.commands_flagged,
                 "command_rules": len(SUSPICIOUS_COMMANDS),
             },

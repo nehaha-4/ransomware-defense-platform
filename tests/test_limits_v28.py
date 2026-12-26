@@ -207,6 +207,32 @@ def test_a_browser_is_not_blamed_for_files_that_explorer_unpacked(tmp_path):
     assert _ask(files, ("tool.exe", "C:\\Users\\me\\tool.exe", 1_700_000), ("explorer.exe", None, 4_000))["confidence"] == "strong"
 
 
+def test_windows_process_list_is_read_correctly():
+    import ctypes
+    import struct
+
+    from services.api.app.process_io import parse_windows
+
+    buffer = ctypes.create_string_buffer(2000)
+    address = ctypes.addressof(buffer)
+    created = int((1_798_300_000.5 + 11644473600) * 1e7)
+
+    def record(at: int, following: int, pid: int, name: str, written: int, text_at: int) -> None:
+        raw = name.encode("utf-16-le")
+        struct.pack_into("<I", buffer, at, following)
+        struct.pack_into("<q", buffer, at + 32, created)
+        struct.pack_into("<HH4xQ", buffer, at + 56, len(raw), len(raw) + 2, address + text_at)
+        struct.pack_into("<Q", buffer, at + 80, pid)
+        struct.pack_into("<q", buffer, at + 240, written)
+        buffer[text_at:text_at + len(raw)] = raw
+
+    record(0, 600, 4321, "explorer.exe", 123_456, 400)
+    record(600, 0, 99, "tööl.exe", 7, 1100)
+    rows = parse_windows(memoryview(buffer).cast("B"), address, 2000)
+    assert [(row.pid, row.name, row.written) for row in rows] == [(4321, "explorer.exe", 123_456), (99, "tööl.exe", 7)]
+    assert abs(rows[0].created - 1_798_300_000.5) < 0.01
+
+
 def test_a_rush_of_files_is_checked_without_waiting_for_a_quiet_moment(live):  # noqa: F811
     _client, monitor, docs, _data = live
     now = time.time()
@@ -228,7 +254,7 @@ def test_always_on_is_for_administrators_and_reports_its_state(live):  # noqa: F
     assert set(state) == {"background", "windows", "autostart", "controlled_folder_access"}
     assert client.put("/api/protection/always-on", json={"autostart": True}, headers=user).status_code == 403
     health = client.get("/health").json()
-    assert health["version"] == "2.8.1" and health["background"] is False
+    assert health["version"] == "2.8.2" and health["background"] is False
 
 
 @pytest.mark.skipif(os.name == "nt", reason="uses its own port and process signals")

@@ -28,6 +28,7 @@ from __future__ import annotations
 import os
 import re
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -319,10 +320,10 @@ def scan_path(path: Path) -> ScanResult | None:
 _cache: dict[tuple[str, int, int], ScanResult] = {}
 
 
-def scan_folder(root: Path, *, now: float | None = None, limit: int = MAX_FOLDER_FILES, pause: float = 0.0) -> dict[str, object]:
+def scan_folder(root: Path, *, now: float | None = None, limit: int = MAX_FOLDER_FILES, pause: float | Callable[[], None] = 0.0) -> dict[str, object]:
     """Scan every regular file under `root` (bounded), newest first, with burst detection.
 
-    `limit` caps how many of the newest files are analysed. `pause` sleeps between uncached files so a
+    `limit` caps how many of the newest files are analysed. `pause` (seconds, or a function to call) sleeps between uncached files so a
     background scan leaves the web server responsive."""
     now = time.time() if now is None else now
     if not root.exists():
@@ -356,7 +357,9 @@ def scan_folder(root: Path, *, now: float | None = None, limit: int = MAX_FOLDER
             if result is None:
                 continue
             _cache[key] = result
-            if pause:
+            if callable(pause):
+                pause()
+            elif pause:
                 time.sleep(pause)
         results.append(result)
     if len(_cache) > 5000:

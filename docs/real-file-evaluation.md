@@ -44,15 +44,17 @@ The machine-learning model alone, on 4,958 test files including the partly scram
 
 A harmless script overwrote copies of files in one test folder. The computer ran Linux. The numbers on a Windows laptop will differ.
 
-| Pretend attack | v2.7.1 | v2.8.1 |
+| Pretend attack | v2.7.1 | v2.8.2 |
 |---|---|---|
-| 400 files, 50 ms between files, renamed | all 400 scrambled | 13, 27 and 27 scrambled in three runs; program paused after 0.7 to 1.4 s |
-| The same while another program writes about 10 MB per second | not measured | 44 and 45 scrambled in two runs; the right program paused after about 2.3 s |
+| 400 files, 50 ms between files, renamed | all 400 scrambled | 12, 29 and 29 scrambled in three runs; program paused after 0.6 to 1.5 s |
+| The same while another program writes about 10 MB per second | not measured | 44 and 45 scrambled in two runs; the right program paused after about 2.3 s (v2.8.1) |
 | 1,000 files, 10 ms between files, name kept | not measured | 52 to 57 scrambled in three runs; program paused after 0.6 to 0.7 s |
 | 1,500 files at full speed (1.0 s in total) | not measured | all scrambled before the reaction; the backups are the answer here |
 | 320 normal files copied quickly | not measured | nothing flagged, nothing paused |
 
-Version 2.8.0 reacted a little earlier (7 to 14 files), but on a real Windows PC it paused Firefox by mistake while Windows Explorer unpacked a zip of sample files. Version 2.8.1 asks for more evidence before it pauses a program, which costs a few files. The reaction time on Windows has not been measured. One observation: with 2.8.0 a batch of up to twelve files took several seconds to handle on a busy laptop.
+Version 2.8.0 reacted a little earlier (7 to 14 files), but on a real Windows PC it paused Firefox by mistake while Windows Explorer unpacked a zip of sample files. Version 2.8.1 asks for more evidence before it pauses a program, which costs a few files. Pausing an attacking script has not been tested on Windows.
+
+On that Windows laptop, the app's own safe simulation (20 small scrambled files and a ransom note, written within 2 s while the start-up scan was running) was handled about 4 to 5 s after it began with version 2.8.2. In version 2.8.1, a run with 10 files took about 22 s, and finding the program behind the files took 3 to 7 s of that. These are single runs. No innocent program was paused in either.
 
 ## What is still not solved
 
