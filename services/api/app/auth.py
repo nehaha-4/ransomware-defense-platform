@@ -155,6 +155,8 @@ ADMIN_RULES: tuple[tuple[str, str | None], ...] = (
     ("/api/live/folders", "PUT"),
     ("/api/protection/mode", "PUT"),
     ("/api/protection/threats/", "POST"),
+    ("/api/protection/paused/", "POST"),
+    ("/api/protection/always-on", "PUT"),
     ("/api/backups/snapshot", "POST"),
     ("/api/backups/restore", "POST"),
     ("/api/backups/recover-all", "POST"),

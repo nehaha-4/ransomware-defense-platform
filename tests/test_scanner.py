@@ -14,7 +14,7 @@ def test_random_bytes_with_document_extension_are_flagged():
     result = scan_bytes("report.docx", os.urandom(64 * 1024))
     ids = {item.id for item in result.indicators}
     assert "high_entropy" in ids
-    assert "magic_mismatch" in ids
+    assert "header_scrambled" in ids
     assert result.risk >= 50
 
 
@@ -35,7 +35,7 @@ def test_real_zip_signature_is_not_flagged_for_entropy():
     assert result.ml is not None and result.ml["label"] == "normal"
 
 
-def test_ml_model_catches_intermittent_encryption_the_rules_miss():
+def test_intermittent_encryption_is_caught_by_structure_and_model():
     import io
     import zipfile
 
@@ -55,7 +55,7 @@ def test_ml_model_catches_intermittent_encryption_the_rules_miss():
     doc[-2048:] = os.urandom(2048)
     result = scan_bytes("budget.docx", bytes(doc))
     assert result.ml["label"] == "ransomware"
-    assert any(ind.id == "ml_model" for ind in result.indicators)
+    assert any(ind.id == "partly_scrambled" for ind in result.indicators)
 
 
 def test_ransom_note_is_detected():

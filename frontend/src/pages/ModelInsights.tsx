@@ -185,7 +185,7 @@ export default function ModelInsights() {
             <section className="card p-4 text-sm text-gray-300 space-y-2">
               <h2 className="font-semibold text-white">How it was built</h2>
               <p>{meta.algorithm}.</p>
-              <p>Trained on {meta.train_samples} generated files (normal documents, photos, archives, code, and ransomware output: fully, partly and intermittently encrypted files and ransom notes), tested on {meta.test_samples} others.</p>
+              <p>Trained on {meta.train_samples} files: real ones from the NapierOne research data set (normal files and files encrypted by real ransomware) and generated ones. Tested on {meta.test_samples} other real files, with ransomware families it had never seen.</p>
               <p>{meta.features.length} features per file: entropy of the start, end and sample, byte uniformity, printable text, whether the file signature and ending match its type, ransomware extensions, ransom-note names and words, and size.</p>
               <p>When the model is at least 75% sure a file is ransomware and the rules saw little, it adds evidence to the risk score; otherwise its probability is shown next to the rule score.</p>
               <p className="text-xs text-gray-500">Model {info?.version} · {info?.source} · trained {meta.trained_at ? new Date(meta.trained_at * 1000).toLocaleString() : '-'} in {meta.training_seconds} s{info?.training.error ? ` · last retrain failed: ${info.training.error}` : ''}</p>

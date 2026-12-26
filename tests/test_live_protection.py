@@ -157,7 +157,7 @@ def test_stop_suspicious_activity_quarantines_and_stops_writer(live, monkeypatch
     writer = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     try:
         proc = psutil.Process(writer.pid)
-        monkeypatch.setattr(monitor.sampler, "attribute", lambda _path, _at=None: {
+        monkeypatch.setattr(monitor.sampler, "attribute", lambda _path, _at=None, **_kw: {
             "pid": writer.pid, "name": proc.name(), "exe": None, "create_time": proc.create_time(),
             "method": "test attribution", "confidence": "medium"})
         files = []

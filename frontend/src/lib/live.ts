@@ -253,6 +253,25 @@ export async function actOnThreat(id: string, action: ThreatAction): Promise<Thr
   return json<ThreatEntry>(`/api/protection/threats/${encodeURIComponent(id)}/${action}`, { method: 'POST' })
 }
 
+// ------------------------------------------------------------------ paused programs, always-on
+export type PausedProgram = { pid: number; name: string; exe?: string | null; method?: string; paused_at: number; reason: string }
+export async function getPaused(): Promise<PausedProgram[]> {
+  if (isDemoMode()) return []
+  return (await json<{ items: PausedProgram[] }>('/api/protection/paused')).items
+}
+export async function decidePaused(pid: number, action: 'resume' | 'stop'): Promise<{ detail: string; items: PausedProgram[] }> {
+  return json(`/api/protection/paused/${pid}/${action}`, { method: 'POST' })
+}
+export type AlwaysOn = { background: boolean; windows: boolean; autostart: boolean; controlled_folder_access: 'on' | 'off' | 'audit' | 'unknown' }
+export async function getAlwaysOn(): Promise<AlwaysOn> {
+  if (isDemoMode()) return { background: true, windows: true, autostart: false, controlled_folder_access: 'off' }
+  return json<AlwaysOn>('/api/protection/always-on')
+}
+export async function setAutostart(autostart: boolean): Promise<AlwaysOn> {
+  if (isDemoMode()) throw new Error('This needs the real backend (turn Demo mode off).')
+  return json<AlwaysOn>('/api/protection/always-on', { method: 'PUT', body: JSON.stringify({ autostart }) })
+}
+
 // ------------------------------------------------------------------ decoy files
 export type Decoy = { path: string; folder: string; name: string; placed_at: number; state: 'armed' | 'tripped'; tripped_at: number | null; what: string | null; available: boolean }
 export type DecoyStatus = { items: Decoy[]; counts: Record<string, number>; per_folder: number; last_check: number | null; running: boolean; skipped?: string[] }

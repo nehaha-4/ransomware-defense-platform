@@ -165,7 +165,7 @@ export default function FileChecksPanel() {
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-[11px] text-gray-500">Conditions: Safe = risk 0–24 · Suspicious = 25–74 · Ransomware = 75–100. "Chance" is the estimated probability for that score, measured on generated test files. The newest 5,000 checks are kept in data\file_checks.jsonl, so this history survives a restart.</p>
+      <p className="mt-2 text-[11px] text-gray-500">Conditions: Safe = risk 0–24 · Suspicious = 25–74 · Ransomware = 75–100. "Chance" is the estimated probability for that score, measured on test files. The newest 5,000 checks are kept in data\file_checks.jsonl, so this history survives a restart.</p>
     </section>
   )
 }

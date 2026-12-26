@@ -336,6 +336,12 @@ class BackupManager:
         out.sort(key=lambda item: item["latest_at"], reverse=True)
         return out[:limit]
 
+    def clean_copy_path(self, path: Path) -> Path | None:
+        """The stored content of the newest clean version of this file, if it is on this PC."""
+        found = self.find_clean_copy(str(path))
+        stored = self._object(found["sha256"]) if found else None
+        return stored if stored and stored.is_file() else None
+
     def find_clean_copy(self, damaged_path: str) -> dict[str, Any] | None:
         """The newest clean version of the file that `damaged_path` was before ransomware touched it."""
         damaged = Path(damaged_path)

@@ -264,9 +264,12 @@ class CanaryManager:
         from rdp_common.schemas.risk import ContributingSignal, RiskScore
         from services.api.app import standalone
         from services.api.app.live_monitor import ACTIVITY, LIVE, _writer_info
-        from services.api.app.protection import AUTO_STOP_RISK, PROTECTION, stop_process
+        from services.api.app.protection import AUTO_STOP_RISK, PAUSED, PROTECTION, stop_process
 
-        writer = next((found for found in (LIVE.sampler.attribute(item["path"]) for item in tripped) if found), None)
+        writer = LIVE.identify_writer([item["path"] for item in tripped])
+        action = None
+        if writer and writer.get("confidence") == "strong" and PROTECTION.mode == "automatic":
+            action = PAUSED.pause(writer, "It changed a decoy file.")  # before the slower work below: every second counts
         listed = "; ".join(f"{item['name']} ({item['what']})" for item in tripped[:6])
         actions = ["Check the watched folders for other changed files and disconnect the computer from the network if there are any",
                    "If you changed the decoy yourself, press \"Re-arm decoys\" on Live Protection"]
@@ -287,7 +290,7 @@ class CanaryManager:
             model_info=info,
         )
         rows = [{
-            "id": f"canary:{uuid4()}", "path": item["path"], "name": item["name"], "relative_path": item["name"], "operation": "decoy touched",
+            "id": f"canary:{uuid4()}", "path": item["path"], "name": item["name"], "relative_path": item["name"], "operation": "decoy touched", "process_action": action,
             "risk": 100, "severity": "critical", "verdict": "Decoy file touched", "entropy": None, "process": writer,
             "indicators": [{"id": "decoy_file", "title": f"Decoy file {item['what']}", "evidence": "Nobody should touch this file", "points": 100}],
         } for item in tripped]
@@ -307,8 +310,9 @@ class CanaryManager:
                     handled = PROTECTION.handle_detection(row, event_id, SOURCE) is not None or handled
                 except Exception:
                     logger.exception("automatic response to the decoy failed")
-        if not handled and writer and writer.get("confidence") == "high" and PROTECTION.mode == "automatic" and score.risk >= AUTO_STOP_RISK:
-            logger.warning("decoy tripwire: %s", stop_process(writer)["detail"])
+        if writer and PROTECTION.mode == "automatic" and score.risk >= AUTO_STOP_RISK:
+            if writer.get("confidence") == "high" and not handled:
+                logger.warning("decoy tripwire: %s", stop_process(writer)["detail"])
         for item, row in zip(tripped, rows):
             LIVE._add_feed(row, kind="decoy", folder=item["folder"], risk_event_id=event_id)
         logger.warning("decoy files tripped: %s", listed)

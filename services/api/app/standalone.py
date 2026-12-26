@@ -37,6 +37,10 @@ FINDING_MIN_RISK = 25
 
 SIGNAL_NAMES = {
     "high_entropy": "high_entropy_file_activity",
+    "header_scrambled": "scrambled_file_content",
+    "partly_scrambled": "scrambled_file_content",
+    "overwritten_blocks": "scrambled_file_content",
+    "appended_extension": "ransomware_extension_rename",
     "ransom_extension": "ransomware_extension_rename",
     "magic_mismatch": "file_type_mismatch",
     "binary_in_text": "file_type_mismatch",

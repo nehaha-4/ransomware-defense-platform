@@ -79,7 +79,7 @@ export function RiskCell({ risk, confidence }: { risk?: number | null; confidenc
   )
 }
 
-export const PROBABILITY_HELP = 'Estimated chance that a file with this risk score is ransomware. Measured on our own generated test files, not on real attacks. The risk score decides what happens, not this number.'
+export const PROBABILITY_HELP = 'Estimated chance that a file with this risk score is ransomware. Measured on real and generated test files, not during live attacks. The risk score decides what happens, not this number.'
 export function formatProbability(p: number): string {
   return p < 0.01 ? 'under 1%' : p > 0.99 ? 'over 99%' : `${Math.round(p * 100)}%`
 }

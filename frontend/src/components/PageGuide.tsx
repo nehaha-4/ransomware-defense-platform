@@ -41,7 +41,7 @@ export const GUIDES: Record<string, Guide> = {
   },
   protection: {
     what: 'The administrator\'s live control room. The system analyses every threat by itself and decides: quarantine, hold for review, keep monitoring or release. You can override any decision.',
-    how: ['Critical threats are isolated within seconds, even when nobody is watching.', 'Uncertain cases wait for a person, so a false alarm never deletes anyone\'s work.', 'Every decision shows its reasons and a full history of who did what.', 'Decoy files are tripwires: nobody should change them, so one touched decoy is a critical alert.'],
+    how: ['Critical threats are isolated within seconds, even when nobody is watching. A program that scrambles many files is paused until you decide.', 'Uncertain cases wait for a person, so a false alarm never deletes anyone\'s work.', 'Every decision shows its reasons and a full history of who did what.', 'Decoy files are tripwires: nobody should change them, so one touched decoy is a critical alert.'],
     tip: 'Release restores the exact original file (its SHA-256 hash is checked). Delete is permanent.',
   },
   host: {

@@ -37,10 +37,18 @@ if not exist ".venv\installed-v2.2.ok" (
   echo ok> ".venv\installed-v2.2.ok"
 )
 
-".venv\Scripts\python.exe" run.py %*
-echo.
-echo  The platform has stopped.
-pause
+rem "start.bat window" keeps the old way: it runs in this window and stops when the window is closed.
+if /i "%~1"=="window" (
+  ".venv\Scripts\python.exe" run.py
+  echo.
+  echo  The platform has stopped.
+  pause
+  exit /b 0
+)
+
+".venv\Scripts\python.exe" run.py --background %*
+if errorlevel 1 pause
+timeout /t 8 >nul 2>nul
 exit /b 0
 
 :fail

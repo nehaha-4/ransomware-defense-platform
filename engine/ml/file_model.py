@@ -1,20 +1,19 @@
 """Machine-learning file classifier: a random forest written in pure Python.
 
-It scores a file as "ransomware-encrypted / ransom note" versus "normal" from 14
-content and name features. It runs next to the rule-based score in
+It scores a file as "ransomware-encrypted / ransom note" versus "normal" from 21
+content, structure and name features. It runs next to the rule-based score in
 engine/scanner.py, so every file gets two opinions.
 
 Why pure Python: the one-click Windows build must work without NumPy or
 scikit-learn. The forest is small (40 trees, depth 8) and prediction takes well
 under a millisecond.
 
-Training data is generated (see `generate_samples`): realistic normal files
-(text, CSV, code, real ZIP/DOCX/XLSX archives, PNG/JPEG/PDF-like files, gzip,
-base64, news text that mentions bitcoin) and realistic ransomware output (fully
-encrypted files with and without a ransomware extension, header-preserving
-encryption, intermittent encryption that keeps the ZIP header, encrypted text
-files and ransom notes). A held-out 25 % test set gives the accuracy figures, and
-the rule-based engine is measured on the same test set for comparison.
+Training data: measurements of real files from the NapierOne research data set (everyday
+documents, photos, archives, and the same kinds of files after real ransomware had
+encrypted them), of real files that were partly scrambled for training, and of generated
+files that add what the data set does not contain (ransom notes and harmless look-alikes).
+The figures shown to the user come from other real files and from ransomware families that
+were kept out of the training.
 """
 
 from __future__ import annotations
@@ -34,10 +33,12 @@ from pathlib import Path
 from typing import Any
 
 from engine.scanner import (
-    COMPRESSED_EXTENSIONS, MAGIC, RANSOM_NOTE_NAMES, RANSOM_NOTE_WORDS, TEXT_EXTENSIONS, _extensions, _is_ransom_extension,
+    COMPRESSED_EXTENSIONS, MAGIC, RANSOM_NOTE_NAMES, RANSOM_NOTE_WORDS, TEXT_EXTENSIONS, VICTIM_WORDING, _extensions, _is_ransom_extension,
+    effective_extension,
 )
+from engine.structure import Structure, check_bytes, check_path, looks_random
 
-MODEL_VERSION = "file-rf-2"
+MODEL_VERSION = "file-rf-3"
 SAMPLE_BYTES = 65536
 FEATURES = [
     ("entropy_head", "Entropy of the first 4 KB"),
@@ -55,6 +56,12 @@ FEATURES = [
     ("log_size", "File size (log2 bytes)"),
     ("double_extension", "Double extension (e.g. .pdf.locked)"),
     ("trailer_match", "File ends the way this type should end"),
+    ("structure", "Inner structure is healthy"),
+    ("recognised", "Content is a known file type"),
+    ("random_share", "Share of the file that looks random"),
+    ("entropy_first_kb", "Entropy of the first 1 KB"),
+    ("appended_extension", "Unknown ending added behind a known extension"),
+    ("note_threat", "Text threatens the reader"),
 ]
 # How intact files of a type end: ZIP-based files end with the central directory,
 # JPEG with FFD9, PNG with IEND, PDF with %%EOF. Encryption destroys the ending.
@@ -64,6 +71,7 @@ TRAILERS = {
     ".jpg": [b"\xff\xd9"], ".jpeg": [b"\xff\xd9"], ".png": [b"IEND"], ".pdf": [b"%%EOF"], ".gif": [b"\x3b"],
 }
 BUNDLED = Path(__file__).with_name("file_model.json")
+REAL_ROWS = Path(__file__).with_name("real_file_rows.json.gz")
 
 
 # --------------------------------------------------------------------------- features
@@ -90,11 +98,21 @@ def _chi_square(data: bytes) -> float:
     return math.log10(1 + chi / len(data) * 256)
 
 
-def features_from_bytes(name: str, head: bytes, tail: bytes, size: int) -> list[float]:
-    """14 features from the file name, the first and last bytes and the size."""
+STRUCTURE_VALUE = {"ok": 1.0, "truncated": 0.7, "unknown": 0.5, "broken": 0.0}
+RANDOM_WINDOWS = 24  # 4 KB blocks looked at, spread evenly over the file
+
+
+def _window_offsets(size: int) -> list[int]:
+    blocks = max(1, size // 4096)
+    step = max(1, blocks / RANDOM_WINDOWS)
+    return sorted({int(i * step) * 4096 for i in range(min(blocks, RANDOM_WINDOWS))})
+
+
+def features_from_bytes(name: str, head: bytes, tail: bytes, size: int, *, structure: Structure, windows: list[bytes]) -> list[float]:
+    """One number per entry of FEATURES, from the name, the content samples and the structure check."""
     ext, inner = _extensions(name)
     ransom = _is_ransom_extension(ext)
-    effective = inner if ransom and inner else ext
+    effective, appended = effective_extension(name)
     expected = MAGIC.get(effective)
     magic = 0.5 if not expected or not head else (1.0 if any(head.startswith(sig) for sig in expected) else 0.0)
     sample = head + (tail if tail is not head else b"")
@@ -119,10 +137,16 @@ def features_from_bytes(name: str, head: bytes, tail: bytes, size: int) -> list[
         round(math.log2(max(size, 1)), 4),
         1.0 if inner and inner != ext and (inner in MAGIC or inner in TEXT_EXTENSIONS or inner in COMPRESSED_EXTENSIONS) else 0.0,
         trailer,
+        STRUCTURE_VALUE[structure.state],
+        1.0 if structure.kind else 0.0,
+        round(sum(1 for w in windows if looks_random(w)) / max(1, len(windows)), 3),
+        round(_entropy(head[:1024]), 4),
+        1.0 if appended or ransom else 0.0,
+        1.0 if words and VICTIM_WORDING.search(text) else 0.0,
     ]
 
 
-def features_from_path(path: Path) -> list[float] | None:
+def features_from_path(path: Path, structure: Structure | None = None) -> list[float] | None:
     try:
         size = path.stat().st_size
         with path.open("rb") as handle:
@@ -132,15 +156,23 @@ def features_from_path(path: Path) -> list[float] | None:
                 tail = handle.read(SAMPLE_BYTES)
             else:
                 tail = head[len(head) // 2:] if size > SAMPLE_BYTES else head
+            windows = []
+            for offset in _window_offsets(size):
+                handle.seek(offset)
+                windows.append(handle.read(4096))
     except OSError:
         return None
-    return features_from_bytes(path.name, head, tail, size)
+    if structure is None:
+        structure = check_path(path, text=effective_extension(path.name)[0] in TEXT_EXTENSIONS)
+    return features_from_bytes(path.name, head, tail, size, structure=structure, windows=windows)
 
 
-def features_from_data(name: str, data: bytes) -> list[float]:
+def features_from_data(name: str, data: bytes, structure: Structure | None = None) -> list[float]:
     head = data[:SAMPLE_BYTES]
     tail = data[-SAMPLE_BYTES:] if len(data) > SAMPLE_BYTES * 2 else (data[len(data) // 2:] if len(data) > SAMPLE_BYTES else head)
-    return features_from_bytes(name, head, tail, len(data))
+    if structure is None:
+        structure = check_bytes(data, text=effective_extension(name)[0] in TEXT_EXTENSIONS)
+    return features_from_bytes(name, head, tail, len(data), structure=structure, windows=[data[o:o + 4096] for o in _window_offsets(len(data))])
 
 
 # --------------------------------------------------------------------------- random forest
@@ -206,15 +238,17 @@ class FileModel:
     def explain(self, row: list[float], p: float) -> list[str]:
         reasons = []
         f = dict(zip([name for name, _ in FEATURES], row))
-        if f["entropy_sample"] >= 7.5:
+        if f["structure"] == 0.0:
+            reasons.append("the inside of the file is damaged although it starts normally")
+        if f["entropy_sample"] >= 7.5 and not f["recognised"]:
             reasons.append(f"near-random content ({f['entropy_sample']:.2f} bits/byte)")
-        if f["entropy_tail"] >= 7.5 and f["printable_tail"] < 0.5 and f["magic_match"] == 1.0 and f["ext_compressed"] == 1.0:
-            reasons.append("valid header but random data at the end (possible intermittent encryption)")
         if f["magic_match"] == 0.0:
             reasons.append("signature does not match the extension")
         if f["ransom_extension"]:
             reasons.append("ransomware-style extension")
-        if f["note_words"] >= 2 or f["note_name"]:
+        if f["appended_extension"] and not f["ransom_extension"]:
+            reasons.append("unknown ending added to the file name")
+        if (f["note_words"] >= 2 and f["note_threat"]) or f["note_name"]:
             reasons.append("ransom-note name or wording")
         if p < 0.5 and not reasons:
             reasons.append("content looks like a normal file of this type")
@@ -293,15 +327,41 @@ def _pdf(rng: random.Random, n: int) -> bytes:
     return b"".join(parts)
 
 
+def _png_file(rng: random.Random, pixels: bytes) -> bytes:
+    def chunk(name: bytes, body: bytes) -> bytes:
+        return len(body).to_bytes(4, "big") + name + body + zlib.crc32(name + body).to_bytes(4, "big")
+
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", rng.randbytes(8) + b"\x08\x02\0\0\0") + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
+
+
 def _png(rng: random.Random, n: int) -> bytes:
-    raw = bytes(rng.randint(0, 40) + (i % 7) * 30 for i in range(n * 2))
-    return b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + rng.randbytes(13) + zlib.compress(raw, 6) + b"IEND\xaeB`\x82"
+    return _png_file(rng, zlib.compress(bytes(rng.randint(0, 40) + (i % 7) * 30 for i in range(n * 2)), 6))
 
 
 def _jpeg(rng: random.Random, n: int) -> bytes:
-    exif = b"Exif\x00\x00Canon EOS 200D " + _text(rng, 200).encode()
-    tables = b"\xff\xdb\x00\x43\x00" + bytes(range(1, 65)) + b"\xff\xc4\x00\x1f\x00" + bytes(range(0, 28))
-    return b"\xff\xd8\xff\xe1" + exif + tables + rng.randbytes(n) + b"\xff\xd9" + (b"\x00" * rng.randint(0, 3))
+    def section(marker: int, body: bytes) -> bytes:
+        return bytes([0xFF, marker]) + (len(body) + 2).to_bytes(2, "big") + body
+
+    exif = section(0xE1, b"Exif\x00\x00Canon EOS 200D " + _text(rng, 200).encode())
+    tables = section(0xDB, b"\0" + bytes(range(1, 65))) + section(0xC4, bytes(range(0, 29)))
+    scan = section(0xDA, bytes(10)) + rng.randbytes(n).replace(b"\xff", b"\xff\x00")
+    return b"\xff\xd8" + exif + tables + scan + b"\xff\xd9" + (b"\x00" * rng.randint(0, 3))
+
+
+def _password_office(rng: random.Random, n: int) -> bytes:
+    """What Office writes for a password-protected document: an OLE container around the encrypted package."""
+    import struct
+
+    blocks = max(8, min(n // 512, 120))
+    end, free = 0xFFFFFFFE, 0xFFFFFFFF
+    header = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(16) + struct.pack("<HHHHH", 0x3E, 3, 0xFFFE, 9, 6) + bytes(6)
+    header += struct.pack("<9I", 0, 1, 1, 0, 4096, end, 0, end, 0) + struct.pack("<109I", 0, *[free] * 108)
+    fat = [0xFFFFFFFD, end] + [i + 3 for i in range(blocks - 1)] + [end]
+    entries = b""
+    for name, kind, start, size in (("Root Entry", 5, end, 0), ("EncryptedPackage", 2, 2, blocks * 512), ("EncryptionInfo", 2, end, 0), ("", 0, 0, 0)):
+        raw = name.encode("utf-16-le")
+        entries += raw.ljust(64, b"\0") + struct.pack("<HBB", len(raw) + 2 if raw else 0, kind, 1) + struct.pack("<3I", free, free, free) + bytes(36) + struct.pack("<III", start, size, 0)
+    return header + struct.pack("<128I", *fat, *[free] * (128 - len(fat))) + entries + rng.randbytes(blocks * 512)
 
 
 def _media(rng: random.Random, n: int) -> tuple[str, bytes]:
@@ -318,7 +378,7 @@ def _media(rng: random.Random, n: int) -> tuple[str, bytes]:
     if kind == "webp":
         return ".webp", b"RIFF" + len(body).to_bytes(4, "little") + b"WEBPVP8 " + body
     if kind == "png_raw":
-        return ".png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + rng.randbytes(13) + b"IDAT" + body + b"\x00\x00\x00\x00IEND\xaeB`\x82"
+        return ".png", _png_file(rng, body)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as archive:
         for i in range(rng.randint(1, 6)):
@@ -441,44 +501,71 @@ def _metrics(truth: list[int], pred: list[int]) -> dict[str, Any]:
 def _rules_only(name: str, data: bytes) -> int:
     from engine.scanner import HEADER_BYTES, _text_sample, analyze
 
-    return analyze(name, size=len(data), entropy=_entropy(data), header=data[:HEADER_BYTES], text_sample=_text_sample(name, data)).risk
+    return analyze(name, size=len(data), entropy=_entropy(data), header=data[:HEADER_BYTES], text_sample=_text_sample(name, data),
+                   structure=check_bytes(data, text=effective_extension(name)[0] in TEXT_EXTENSIONS)).risk
+
+
+def load_real_rows() -> list[dict[str, Any]]:
+    """Measurements (not the files) of real files from the NapierOne research data set, see docs/real-file-evaluation.md.
+
+    Each row: ``x`` the numbers of FEATURES, ``y`` 1 = encrypted, ``kind``, ``split`` train/test, ``rules`` the rule score.
+    The test rows come from ransomware families and documents that are in no training row."""
+    try:
+        with gzip.open(REAL_ROWS, "rt", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (OSError, ValueError):
+        return []
+    if payload.get("features") != [fid for fid, _ in FEATURES]:
+        return []
+    kinds = payload["kinds"]
+    return [{"x": x, "y": y, "kind": kinds[k], "split": "test" if t else "train", "rules": r} for x, y, k, t, r in payload["rows"]]
 
 
 def train_and_evaluate(count: int = 2400, seed: int = 2026, n_trees: int = 40) -> FileModel:
+    """Train on real files plus generated ones (which add ransom notes and look-alikes); measure on files kept aside."""
+    from engine.ml.calibration import awkward_normal
+
     started = time.time()
-    samples = generate_samples(count, seed)
     rng = random.Random(seed + 1)
-    order = list(range(len(samples)))
-    rng.shuffle(order)
-    cut = int(len(order) * 0.75)
-    train_idx, test_idx = order[:cut], order[cut:]
-    rows = [features_from_data(name, data) for name, data, _label, _kind in samples]
-    labels = [label for _name, _data, label, _kind in samples]
-    trees, importance = train_forest([rows[i] for i in train_idx], [labels[i] for i in train_idx], n_trees=n_trees, seed=seed)
+    samples = generate_samples(count, seed)
+    samples += [(name, data, 0, kind + " (generated)") for name, data, kind in (awkward_normal(rng) for _ in range(count // 8))]
+    generated = [{"x": features_from_data(name, data), "y": label, "kind": kind, "rules": _rules_only(name, data)} for name, data, label, kind in samples]
+    rng.shuffle(generated)
+    cut = int(len(generated) * 0.75)
+    real = load_real_rows()
+    train = generated[:cut] + [r for r in real if r["split"] == "train"]
+    generated_test, real_test = generated[cut:], [r for r in real if r["split"] == "test"]
+    trees, importance = train_forest([r["x"] for r in train], [r["y"] for r in train], n_trees=n_trees, seed=seed)
     model = FileModel(trees=trees, meta={})
-    truth = [labels[i] for i in test_idx]
-    ml_pred = [1 if model.probability(rows[i]) >= 0.5 else 0 for i in test_idx]
-    rule_pred = [1 if _rules_only(samples[i][0], samples[i][1]) >= 50 else 0 for i in test_idx]
-    per_type: dict[str, dict[str, int]] = {}
-    for i, m, r in zip(test_idx, ml_pred, rule_pred):
-        kind = samples[i][3]
-        entry = per_type.setdefault(kind, {"label": labels[i], "count": 0, "ml_correct": 0, "rules_correct": 0})
-        entry["count"] += 1
-        entry["ml_correct"] += int(m == labels[i])
-        entry["rules_correct"] += int(r == labels[i])
+
+    def measure(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        truth = [r["y"] for r in rows]
+        ml = [int(model.probability(r["x"]) >= 0.5) for r in rows]
+        rules = [int(r["rules"] >= 50) for r in rows]
+        per_type: dict[str, dict[str, int]] = {}
+        for r, m, k in zip(rows, ml, rules):
+            entry = per_type.setdefault(r["kind"], {"label": r["y"], "count": 0, "ml_correct": 0, "rules_correct": 0})
+            entry["count"] += 1
+            entry["ml_correct"] += int(m == r["y"])
+            entry["rules_correct"] += int(k == r["y"])
+        return {"files": len(rows), "ml": _metrics(truth, ml), "rules": _metrics(truth, rules),
+                "per_type": [{"type": kind, **values} for kind, values in sorted(per_type.items())]}
+
+    main = measure(real_test or generated_test)
     model.meta = {
         "algorithm": f"Random forest ({n_trees} trees, max depth 8, Gini impurity, bootstrap, sqrt features)",
         "trained_at": time.time(),
         "training_seconds": round(time.time() - started, 1),
-        "samples": len(samples),
-        "train_samples": len(train_idx),
-        "test_samples": len(test_idx),
+        "samples": len(train) + main["files"],
+        "train_samples": len(train),
+        "test_samples": main["files"],
         "features": [{"id": fid, "label": label, "importance": importance[k]} for k, (fid, label) in enumerate(FEATURES)],
-        "ml": _metrics(truth, ml_pred),
-        "rules": _metrics(truth, rule_pred),
-        "per_type": [{"type": kind, **values} for kind, values in sorted(per_type.items())],
+        "ml": main["ml"], "rules": main["rules"], "per_type": main["per_type"],
+        "generated_test": measure(generated_test),
         "threshold": 0.5,
-        "note": "Measured on a held-out 25 % test set of generated files that the model never saw during training.",
+        "note": ("Measured on real everyday files and on files encrypted by 15 real ransomware families that are in no training file "
+                 "(NapierOne research data set, Edinburgh Napier University). The files were scanned; no ransomware was run.")
+        if real_test else "Measured on a held-out 25 % test set of generated files that the model never saw during training.",
     }
     return model
 
@@ -520,17 +607,17 @@ def save_model(model: FileModel, path: Path | None = None) -> Path:
     return target
 
 
-def score_path(path: Path) -> dict[str, Any] | None:
+def score_path(path: Path, structure: Structure | None = None) -> dict[str, Any] | None:
     model = load_model()
     if model is None:
         return None
-    row = features_from_path(path)
+    row = features_from_path(path, structure)
     return model.predict(row) if row is not None else None
 
 
-def score_data(name: str, data: bytes) -> dict[str, Any] | None:
+def score_data(name: str, data: bytes, structure: Structure | None = None) -> dict[str, Any] | None:
     model = load_model()
-    return model.predict(features_from_data(name, data)) if model is not None else None
+    return model.predict(features_from_data(name, data, structure)) if model is not None else None
 
 
 if __name__ == "__main__":  # python -m engine.ml.file_model  -> rebuild the bundled model

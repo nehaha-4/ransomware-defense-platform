@@ -44,7 +44,7 @@ export default function Login() {
             ))}
           </ul>
         </div>
-        <div className="text-xs text-gray-500">Defensive use only · v2.7</div>
+        <div className="text-xs text-gray-500">Defensive use only · v2.8</div>
       </section>
 
       <section className="flex items-center justify-center p-6">

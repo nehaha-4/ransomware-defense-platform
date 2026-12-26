@@ -13,9 +13,12 @@ decision engine picks an action and records its reasons:
 * compressed/media files whose only finding is "high entropy, normal for this
   type" -> **release** (benign).
 
-If the writing process was identified with high confidence and the risk is at
+If the writing process was caught holding the damaged file and the risk is at
 least 90, automatic mode also stops that process (never a protected system
-process, never the platform itself).
+process, never the platform itself). If it was only recognised by its pattern of
+writing (live_monitor.py, "strong" confidence) it is paused instead: the attack
+halts at once, and if the guess was wrong the administrator presses Resume and the
+program carries on where it was.
 
 Protection modes: ``automatic`` (default), ``manual`` (everything 50+ is held
 for the administrator) and ``simulate`` (decisions are shown, nothing is
@@ -123,6 +126,104 @@ def stop_process(proc_info: dict[str, Any]) -> dict[str, Any]:
         return {"status": "failed", "detail": f"Windows refused to stop {label}. Run start.bat as administrator (right-click, Run as administrator) to allow it."}
     except psutil.Error as exc:
         return {"status": "failed", "detail": f"Could not stop {label}: {exc}"}
+
+
+def _identified(proc_info: dict[str, Any]) -> tuple[psutil.Process | None, dict[str, Any] | None]:
+    """The exact process meant (PID and creation time), or the reason there is nothing to act on."""
+    pid = int(proc_info.get("pid") or 0)
+    label = f"{proc_info.get('name') or '?'} (PID {pid})"
+    if not pid:
+        return None, {"status": "not_needed", "detail": "No writing process was identified."}
+    reason = is_protected_process(pid, str(proc_info.get("name") or ""))
+    if reason:
+        return None, {"status": "refused", "detail": f"{label} was left alone because {reason}."}
+    try:
+        proc = psutil.Process(pid)
+        expected = float(proc_info.get("create_time") or 0.0)
+        if expected and abs(proc.create_time() - expected) > 1.0:
+            return None, {"status": "not_needed", "detail": f"{label} has already exited."}
+        return proc, None
+    except psutil.Error:
+        return None, {"status": "not_needed", "detail": f"{label} has already exited."}
+
+
+class PausedPrograms:
+    """Programs this platform froze, kept on disk so they can still be resumed after a restart."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _file() -> Path:
+        return _data_dir() / "paused.json"
+
+    def _read(self) -> list[dict[str, Any]]:
+        try:
+            rows = json.loads(self._file().read_text(encoding="utf-8"))
+            return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def _write(self, rows: list[dict[str, Any]]) -> None:
+        self._file().parent.mkdir(parents=True, exist_ok=True)
+        self._file().write_text(json.dumps(rows, indent=1), encoding="utf-8")
+
+    def items(self) -> list[dict[str, Any]]:
+        """The programs that are still frozen; ones that ended meanwhile are forgotten."""
+        with self._lock:
+            rows = self._read()
+            alive = [row for row in rows if _identified(row)[0] is not None]
+            if len(alive) != len(rows):
+                self._write(alive)
+            return alive
+
+    def pause(self, proc_info: dict[str, Any], reason: str = "") -> dict[str, Any]:
+        """Freeze a program without closing it. Nothing is lost if the suspicion was wrong."""
+        proc, problem = _identified(proc_info)
+        if proc is None:
+            return problem or {}
+        label = f"{proc_info.get('name')} (PID {proc_info.get('pid')})"
+        row = {k: proc_info.get(k) for k in ("pid", "name", "exe", "create_time", "method")} | {"paused_at": _now(), "reason": reason}
+        with self._lock:
+            self._write([r for r in self._read() if r.get("pid") != row["pid"]] + [row])  # first, so it can always be undone
+        try:
+            proc.suspend()
+        except (psutil.Error, OSError) as exc:
+            self._forget(row)
+            return {"status": "failed", "detail": f"Could not pause {label}: {exc or type(exc).__name__}. Running start.bat as administrator allows it."}
+        return {"status": "paused", "detail": f"Paused {label}: it is frozen and cannot change more files. An administrator can resume or stop it."}
+
+    def _forget(self, row: dict[str, Any]) -> None:
+        with self._lock:
+            self._write([r for r in self._read() if (r.get("pid"), r.get("create_time")) != (row.get("pid"), row.get("create_time"))])
+
+    def decide(self, pid: int, action: str) -> dict[str, Any]:
+        """``resume`` (and trust the program until it is closed) or ``stop``."""
+        row = next((r for r in self.items() if r.get("pid") == pid), None)
+        if row is None:
+            raise LookupError("this program is not paused (any more)")
+        if action == "resume":
+            from services.api.app.live_monitor import LIVE
+
+            proc, problem = _identified(row)
+            if proc is None:
+                raise LookupError((problem or {}).get("detail", "the program has exited"))
+            LIVE.trust_process(row)
+            try:
+                proc.resume()
+            except (psutil.Error, OSError) as exc:
+                raise ValueError(f"Could not resume {row.get('name')}: {exc or type(exc).__name__}") from exc
+            result = {"status": "resumed", "detail": f"{row.get('name')} (PID {pid}) is running again."}
+        else:
+            result = stop_process(row)
+            if result["status"] in {"failed", "refused"}:
+                raise ValueError(result["detail"])
+        self._forget(row)
+        PROTECTION.process_changed(row, result)
+        return result
+
+
+PAUSED = PausedPrograms()
 
 
 class ProtectionManager:
@@ -245,7 +346,10 @@ class ProtectionManager:
                 entry["state"] = "held"
                 entry["decision"]["reasons"].append(f"Quarantine was not possible ({result['detail']}), so the file is held for review instead.")
         proc = item.get("process") or {}
-        if mode == "automatic" and risk >= AUTO_STOP_RISK and proc.get("confidence") == "high":
+        if item.get("process_action"):  # live protection already dealt with the program
+            entry["process_action"] = item["process_action"]
+            entry["decision"]["reasons"].append(item["process_action"]["detail"])
+        elif mode == "automatic" and risk >= AUTO_STOP_RISK and proc.get("confidence") == "high":
             entry["process_action"] = stop_process(proc)
         self._history(entry, "automatic", entry["state"], " ".join(entry["decision"]["reasons"]))
         with self._lock:
@@ -406,6 +510,15 @@ class ProtectionManager:
             self._history(entry, user, action, note)
             self._save()
             return entry
+
+    def process_changed(self, proc: dict[str, Any], result: dict[str, Any]) -> None:
+        """Show the new state of a program on every file it damaged."""
+        with self._lock:
+            for entry in self._load():
+                other = entry.get("process") or {}
+                if entry.get("process_action") and (other.get("pid"), other.get("create_time")) == (proc.get("pid"), proc.get("create_time")):
+                    entry["process_action"] = dict(result)
+            self._save()
 
     @staticmethod
     def _history(entry: dict[str, Any], by: str, action: str, note: str) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from typing import Literal
@@ -13,7 +14,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from services.api.app.live_monitor import LIVE, validate_folder
-from services.api.app.protection import MODES, PROTECTION
+from services.api.app.protection import MODES, PAUSED, PROTECTION
 
 router = APIRouter(tags=["live protection"])
 
@@ -41,6 +42,29 @@ def live_status() -> dict[str, object]:
     status = LIVE.status()
     status["protection"] = {"mode": PROTECTION.mode, "modes": list(MODES), "counts": PROTECTION.counts()}
     return status
+
+
+class AlwaysOn(BaseModel):
+    autostart: bool
+
+
+@router.get("/api/protection/always-on")
+def always_on() -> dict[str, object]:
+    """Does protection run without a window, and does it start with Windows?"""
+    from services.api.app import background
+
+    return background.status()
+
+
+@router.put("/api/protection/always-on")
+def set_always_on(body: AlwaysOn) -> dict[str, object]:
+    from services.api.app import background
+
+    try:
+        background.set_autostart(body.autostart, int(os.environ.get("RDP_PORT", "8000")))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return background.status()
 
 
 @router.get("/api/live/decoys")
@@ -225,6 +249,22 @@ def threat_queue(state: str | None = Query(None, max_length=32), limit: int = Qu
         item["backup"] = {"available": copy is not None, "original_path": copy["original_path"] if copy else None,
                           "backed_up_at": copy["backed_up_at"] if copy else None}
     return {"mode": PROTECTION.mode, "counts": PROTECTION.counts(), "items": items}
+
+
+@router.get("/api/protection/paused")
+def paused_programs() -> dict[str, object]:
+    """Programs that live protection froze because they behaved like ransomware."""
+    return {"items": PAUSED.items()}
+
+
+@router.post("/api/protection/paused/{pid}/{action}")
+def decide_paused(pid: int, action: Literal["resume", "stop"]) -> dict[str, object]:
+    try:
+        return {**PAUSED.decide(pid, action), "items": PAUSED.items()}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.put("/api/protection/mode")

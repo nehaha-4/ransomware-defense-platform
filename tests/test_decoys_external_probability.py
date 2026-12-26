@@ -252,7 +252,7 @@ def test_probability_is_shown_but_changes_no_decision(ready):
     monitor.process_paths([(str(locked), "created")])
     item = client.get("/api/live/feed", headers=user).json()["items"][0]
     threat = client.get("/api/protection/queue", headers=admin).json()["items"][0]
-    assert item["risk"] == threat["risk"] == 95 and item["probability"] == threat["probability"] > 0.9
+    assert item["risk"] == threat["risk"] == 100 and item["probability"] == threat["probability"] > 0.9
     check = client.get("/api/live/file-checks", headers=user).json()["items"][0]
     assert check["probability"] == item["probability"]
     upload = client.post("/api/scanner/file?filename=ok.txt", content=b"hello there\n" * 50, headers=user).json()

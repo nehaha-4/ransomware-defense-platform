@@ -30,7 +30,7 @@ RDP watches three independent planes of a Windows/Linux host (the **filesystem**
 | **Forensics & audit** | Evidence manifests with SHA-256, unified audit log of detections and response decisions |
 | **Training** | Negotiation Simulator: live, instant attacker engine with 5 personas, scenario twists, a deadline clock, suggested replies, live scoring and a graded debrief; 12 scenarios, random incidents, scenarios from live detections and "create from my idea"; optional local LLM (Ollama). No external AI API |
 | **Live protection** | Real-time watching of Desktop, Documents and Downloads; each suspicious file is linked to the program that wrote it and automatically quarantined, held for review, monitored or released, with the reasons shown; administrators override from a live queue (hold, release and restore, quarantine, delete, stop process) |
-| **ML file model (v2.3)** | Built-in random forest (40 trees, 15 features) scores every file beside the rules: 99.3% accurate on held-out test files versus 83.8% for rules alone; ML Model page with confusion matrices, accuracy by file type, feature importance, live predictions and retraining |
+| **ML file model (v2.3)** | Built-in random forest (40 trees, 21 features) scores every file beside the rules. Since v2.8 it is trained on real files too: 96.1% accurate on held-out real files, see [the test on real files](docs/real-file-evaluation.md); ML Model page with confusion matrices, accuracy by file type, feature importance, live predictions and retraining |
 | **Backup & recovery (v2.3)** | Clean, hash-verified copies of every watched file (live plus 6-hourly snapshots); one-click recovery of files ransomware encrypted or removed |
 | **Phone and e-mail alerts (v2.3)** | Telegram and SMTP e-mail for threats above a chosen risk, bundled within a minute; off until configured |
 | **PDF reports (v2.3)** | Per-incident report (timeline, evidence chart, files, actions taken) and a security summary report |
@@ -86,7 +86,7 @@ You do **not** need to start a backend and a frontend separately, install Node.j
 3. Double-click **`start.bat`**.
    - The **first run** needs internet for a few minutes while it installs the Python packages into a private `.venv` folder.
    - Later runs start in a few seconds and work offline.
-4. Your browser opens <http://127.0.0.1:8000> by itself. Keep the black window open; closing it stops the platform.
+4. Your browser opens <http://127.0.0.1:8000> by itself. You can close the black window: protection keeps running in the background. Double-click **`stop.bat`** to turn it off.
 5. Sign in with one of the built-in accounts (or click its card on the login page):
 
 | Account | Password | View |
@@ -110,7 +110,7 @@ Pick any of these while signed in. Each one goes through the real detection engi
 
 When the platform starts, it watches your **Desktop, Documents and Downloads** folders in real time (change the list in **Settings**). Nothing is uploaded anywhere; everything happens on this PC.
 
-1. **Detect:** every new or changed file is checked within about a second: entropy (encrypted data is close to 8 bits per byte), ransomware extensions, a file type that does not match its contents, ransom-note names and wording, and bursts of many such files. A process sampler finds the program that wrote the file and flags commands ransomware runs before encrypting (deleting shadow copies or backups, disabling recovery or Defender).
+1. **Detect:** every new or changed file is checked within about a second (at once when many files change together): the inner structure of the file (partly scrambled files), entropy (encrypted data is close to 8 bits per byte), ransomware extensions, a file type that does not match its contents, ransom-note names and wording, and bursts of many such files. A process sampler finds the program that wrote the file and flags commands ransomware runs before encrypting (deleting shadow copies or backups, disabling recovery or Defender).
 2. **Decide automatically** (shown on **Live Protection**, with the reasons):
 
    | Risk | Decision |
@@ -120,7 +120,7 @@ When the platform starts, it watches your **Desktop, Documents and Downloads** f
    | 25-49 | **Monitoring**: logged and watched |
    | benign | **Released**, for example a normal zip or photo |
 
-   At risk 90+ with a high-confidence link to the writing program, that program is stopped too. Windows system programs, the platform itself and its parent are never stopped.
+   The program behind it: caught with the damaged file open at risk 90+, it is **stopped**. Recognised by its writing pattern over several damaged files, it is **paused** until an administrator resumes or stops it. A guess is only shown. Windows system programs, the platform itself and its parent are never stopped.
 3. **Administrator override** on **Live Protection**: *Hold*, *Release & restore* (puts back the exact original bytes, hash checked; the file is not flagged again), *Quarantine*, *Delete* (permanent), *Stop process*. Modes: **Automatic** (default), **Manual review** (nothing is moved until you decide) and **Simulate** (shows what it would do, changes nothing).
 4. **Contain an incident:** on **Response & Prevention**, *Stop Suspicious Activity* stops the writing program, quarantines all of the incident's files and reports each step in plain words.
 
@@ -130,11 +130,18 @@ Everyone can watch the live feed on **Threat Detection**. To try it, save a file
 
 **Packet capture (Network Monitoring):** on Windows install the free [Npcap](https://npcap.com) driver (tick "WinPcap API-compatible mode") and start `start.bat` with *Run as administrator*. Findings such as Tor traffic or SMB spreading then appear as live detections too.
 
+### New in v2.8: always on, faster, real files
+
+- **Runs without a window.** `start.bat` starts protection in the background; it restarts itself after a crash. *Start with Windows* is a button on Live Protection. `stop.bat` turns it off. `start.bat window` keeps the old way.
+- **Reacts during the attack.** Many changes at once are checked immediately, and the program behind them is frozen until you decide.
+- **Finds partly scrambled files** by checking the inner structure of documents, photos, archives and text, and by comparing with the last clean backup.
+- **Trained and measured on real files**, including files encrypted by real ransomware: [method, results and limits](docs/real-file-evaluation.md). No live ransomware was run.
+
 ### New in v2.7: decoy files, second backup copy, probability
 
 - **Decoy files** (Live Protection): tripwire documents in every watched folder. Changing, renaming or deleting one raises a critical alert.
 - **Second backup copy** (Backup & Recovery): a USB drive, or a folder that OneDrive, Google Drive or Dropbox syncs. The platform does not sign in to any cloud account.
-- **Estimated probability** beside each file's risk score. It comes from generated test files in which half are ransomware-style and 15 % of the normal ones are deliberately awkward, so it is not the chance on a real PC. Rebuild it with `python -m engine.ml.calibration`.
+- **Estimated probability** beside each file's risk score. It comes from real and generated test files of which about half are encrypted, so it is not the chance on a real PC. Rebuild it with `python -m engine.ml.calibration`.
 
 ### New in v2.4: fast dashboard
 
@@ -239,11 +246,14 @@ Point the filesystem monitor and the standalone folder detector only at director
 
 ## Limitations
 
-- The risk index is an evidence score. The probability shown beside it is calibrated on generated test files only, not on real attacks.
+- The risk index is an evidence score. The probability shown beside it is calibrated on real and generated test files, not during live attacks.
+- A file must be touched before it can be noticed, and an attack that finishes in about a second is over before it can be stopped. Backups and Windows' own *Controlled folder access* cover that gap.
+- Some partly scrambled files are missed (about 1 in 5 in our test), mainly videos and bitmaps without a backup copy.
+- Protection is off while the PC is off and before you sign in.
 - A decoy only catches an attack that reaches a folder holding one, and someone who edits a decoy by hand sets it off too.
 - ML models are trained offline from a labelled CSV you supply; without an artifact, scoring uses rules only.
 - Host isolation is not implemented; firewall changes are requests that stay in dry-run by default.
-- Process attribution without an open file handle is a best guess (the busiest disk writer at that moment), marked *medium confidence*; it never triggers an automatic stop on its own.
+- The program behind an attack cannot always be identified. A guess (*medium confidence*, the busiest disk writer) never pauses or stops anything.
 - Stopping a program that runs as another user or as SYSTEM needs `start.bat` run as administrator.
 - Alert history and dashboard preferences are stored per browser (localStorage), not on the server.
 - `scripts/run-simulation.ps1` expects a `simulations` package that is not included in this archive; use the Live Scanner simulation instead.

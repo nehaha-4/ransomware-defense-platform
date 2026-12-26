@@ -2,22 +2,24 @@
 
 * A ``watchdog`` observer watches the configured folders (by default Desktop,
   Documents and Downloads of the signed-in Windows user) recursively. Every
-  file that is created, changed or renamed is scanned within about a second
+  file that is created, changed or renamed is scanned within about a second,
+  and at once when many files change together
   (entropy, file signature, ransomware extensions, ransom-note names and
   wording) and appears in the live feed.
 * Every observation is stored (File Entropy page); suspicious files become risk
   events, operator alerts and response cases through the same pipeline as the
   watch folder. Five or more encrypted-looking writes within two minutes add a
   mass-encryption burst signal.
-* A process sampler measures per-process disk writes every two seconds so a
-  suspicious file can be attributed to the process that most likely wrote it
-  (open handle first, otherwise the busiest writer). The PID and creation time
-  are stored so a confirmed containment can stop exactly that process.
+* A process sampler measures per-process disk writes (faster during a rush of
+  changes) so a suspicious file can be attributed to the program that wrote it:
+  high confidence when it had the file open, strong when its writing pattern fits
+  several damaged files, medium when it was only the busiest writer. In automatic
+  mode a high-confidence program is stopped, a strong one is paused until an
+  administrator decides, and a medium one is never touched.
 * The sampler also checks new processes for classic ransomware preparation
   commands (deleting shadow copies or backups, disabling recovery or Defender).
 
-Nothing here modifies files. Quarantine happens only when an administrator
-confirms containment (see protection.py).
+Nothing here modifies files; protection.py decides about quarantine.
 """
 
 from __future__ import annotations
@@ -43,7 +45,22 @@ BASELINE_FILES = 300
 # Background scans pause briefly between files so the web server always answers quickly.
 BACKGROUND_PAUSE_SECONDS = 0.01
 BASELINE_DELAY_SECONDS = 3.0
-DEBOUNCE_SECONDS = 1.0
+# A file is checked once it has been quiet for DEBOUNCE_SECONDS, and after MAX_WAIT_SECONDS even if it is still
+# changing. While many files change at once (an attack, or a big copy) the pause is shorter.
+DEBOUNCE_SECONDS = 0.6
+RUSH_DEBOUNCE_SECONDS = 0.15
+MAX_WAIT_SECONDS = 2.0
+RUSH_FILES = 5  # different files changed within RUSH_WINDOW_SECONDS
+RUSH_WINDOW_SECONDS = 3.0
+BATCH_FILES = 12
+FIRST_LOOK_FILES = 4  # at the start of a rush: a quick first verdict matters more than throughput
+# Deciding which program is behind an attack.
+ATTACK_WINDOW_SECONDS = 20
+ATTACK_MIN_FILES = 3
+STRONG_SHARE = 0.6
+RUNNER_UP_SHARE = 0.25
+ENOUGH_WRITTEN = 0.5  # share of the changed files' size that the suspected program must have written itself
+FAST_SAMPLE_SECONDS = 0.4
 BURST_WINDOW_SECONDS = 120
 BURST_MIN_FILES = 5
 MAX_LIVE_BYTES = 1024 * 1024 * 1024
@@ -344,6 +361,9 @@ class ProcessSampler:
         self.commands_flagged = 0
         self.flagged: dict[int, dict[str, Any]] = {}  # pid -> last ransomware-style command it ran
         self._own = {os.getpid(), os.getppid()}
+        self._wake = threading.Event()
+        self._hurry_until = 0.0
+        self._sample_lock = threading.Lock()
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -354,6 +374,7 @@ class ProcessSampler:
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
 
     @property
     def running(self) -> bool:
@@ -367,9 +388,21 @@ class ProcessSampler:
             except Exception:  # keep sampling
                 logger.exception("process sample failed")
             first = False
-            self._stop.wait(self.interval)
+            self._wake.clear()
+            self._wake.wait(FAST_SAMPLE_SECONDS if time.time() < self._hurry_until else self.interval)
+
+    def hurry(self, seconds: float = 15.0) -> None:
+        """Measure more often for a while: many files are changing."""
+        calm = time.time() >= self._hurry_until
+        self._hurry_until = time.time() + seconds
+        if calm:
+            self._wake.set()
 
     def sample(self, *, check_commands: bool = True) -> None:
+        with self._sample_lock:
+            self._sample(check_commands)
+
+    def _sample(self, check_commands: bool) -> None:
         now = time.time()
         current: dict[int, tuple[float, int]] = {}
         count = 0
@@ -445,30 +478,124 @@ class ProcessSampler:
                 totals[item["pid"]] = totals.get(item["pid"], 0) + int(item["bytes"])
         return totals
 
-    def attribute(self, path: str, at: float | None = None) -> dict[str, Any] | None:
-        """Best guess of the process that wrote `path` around time `at`."""
+    def attribute(self, path: str, at: float | None = None, *, touched: list[str] | None = None) -> dict[str, Any] | None:
+        """The process that wrote `path` around time `at`, with how sure we are.
+
+        * high:   it was caught with the file open while it was writing to disk;
+        * strong: over several files (`touched`) one program did most of the writing, no other
+          came close, it was active each time we looked, and it wrote enough to have changed
+          those files (a program that only adds a line to its log never qualifies);
+        * medium: it was simply the busiest writer at that moment, which can be wrong.
+        """
         at = at or time.time()
-        window = [item for item in self.recent if at - 8 <= item["at"] <= at + 4
-                  and (item["name"] or "").lower() not in PROTECTED_PROCESS_NAMES]
-        target = _norm(path)
-        for pid in sorted({item["pid"] for item in window}):
-            try:
-                proc = psutil.Process(pid)
-                for handle in proc.open_files():
-                    if _norm(handle.path) == target:
-                        return {"pid": pid, "name": proc.name(), "exe": _safe(lambda: proc.exe()),
-                                "create_time": proc.create_time(), "method": "open file handle", "confidence": "high"}
-            except (psutil.Error, OSError):
-                continue
+        window = [item for item in list(self.recent) if at - 8 <= item["at"] <= at + 4
+                  and (item["name"] or "").lower() not in PROTECTED_PROCESS_NAMES and item["pid"] not in self._own]
         if not window:
             return None
         totals: dict[int, dict[str, Any]] = {}
         for item in window:
-            entry = totals.setdefault(item["pid"], {**item, "bytes": 0})
+            entry = totals.setdefault(item["pid"], {**item, "bytes": 0, "looks": 0})
             entry["bytes"] += item["bytes"]
-        best = max(totals.values(), key=lambda entry: entry["bytes"])
-        return {"pid": best["pid"], "name": best["name"], "exe": best.get("exe"), "create_time": best["create_time"],
-                "method": f"busiest disk writer at that moment ({best['bytes'] // 1024} KB written)", "confidence": "medium"}
+            entry["looks"] += 1
+        ranked = sorted(totals.values(), key=lambda entry: -entry["bytes"])
+
+        def answer(entry: dict[str, Any], method: str, confidence: str) -> dict[str, Any]:
+            return {"pid": entry["pid"], "name": entry["name"], "exe": entry.get("exe"), "create_time": entry["create_time"],
+                    "method": method, "confidence": confidence}
+
+        holders = _holders([path], [entry["pid"] for entry in ranked[:8]])
+        held = [entry for entry in ranked if entry["pid"] in holders]
+        if len(held) == 1:
+            return answer(held[0], "open file handle", "high")
+        best = ranked[0]
+        total = sum(entry["bytes"] for entry in ranked)
+        share = best["bytes"] / total
+        runner_up = ranked[1]["bytes"] / total if len(ranked) > 1 else 0.0
+        files = len(set(touched or []))
+        looks = len({item["at"] for item in window})
+        if files >= ATTACK_MIN_FILES and share >= STRONG_SHARE and runner_up <= RUNNER_UP_SHARE and best["looks"] >= max(1, looks * 0.5) \
+                and best["bytes"] >= ENOUGH_WRITTEN * _changed_bytes(touched or [], at - 10):
+            return answer(best, f"writing pattern: {share * 100:.0f}% of all disk writing while {files} files were changed", "strong")
+        if files >= ATTACK_MIN_FILES:  # two busy programs: which one is at work in this folder?
+            neighbours = _neighbours(path)
+            seen: set[int] = set()
+            for _ in range(4):
+                seen |= _holders(neighbours, [entry["pid"] for entry in ranked[:4]])
+                time.sleep(0.02)
+            inside = [entry for entry in ranked[:4] if entry["pid"] in seen and entry["bytes"] >= max(65536, 0.1 * total)]
+            if len(inside) == 1:
+                return answer(inside[0], f"has files of this folder open while {files} files were changed", "strong")
+        return answer(best, f"busiest disk writer at that moment ({best['bytes'] // 1024} KB, {share * 100:.0f}% of all writing); this is a guess", "medium")
+
+
+def _changed_bytes(paths: list[str], since: float, limit: int = 400) -> float:
+    """Total size of the files that were written since then; infinite when that cannot be told."""
+    sizes = []
+    for path in paths[:limit]:
+        try:
+            info = os.stat(path)
+        except OSError:  # the old name of a renamed file
+            continue
+        if info.st_mtime >= since:
+            sizes.append(info.st_size)
+    return sum(sizes) * max(1.0, len(paths) / limit) if sizes else float("inf")
+
+
+def _neighbours(path: str, limit: int = 300) -> list[str]:
+    try:
+        with os.scandir(Path(path).parent) as entries:
+            return [entry.path for _, entry in zip(range(limit), entries) if entry.is_file()]
+    except OSError:
+        return []
+
+
+def _holders(paths: list[str], candidates: list[int]) -> set[int]:
+    """Process IDs that have one of these files open right now."""
+    if os.name == "nt":
+        found = _restart_manager(paths)
+        if found is not None:
+            return found
+    wanted = {_norm(p) for p in paths}
+    holders = set()
+    for pid in candidates:
+        try:
+            if any(_norm(handle.path) in wanted for handle in psutil.Process(pid).open_files()):
+                holders.add(pid)
+        except (psutil.Error, OSError):
+            continue
+    return holders
+
+
+def _restart_manager(paths: list[str]) -> set[int] | None:
+    """Ask the Windows Restart Manager who uses these files (quick, needs no administrator rights)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class Unique(ctypes.Structure):
+            _fields_ = [("pid", wintypes.DWORD), ("start", wintypes.FILETIME)]
+
+        class Info(ctypes.Structure):
+            _fields_ = [("process", Unique), ("app", wintypes.WCHAR * 256), ("service", wintypes.WCHAR * 64),
+                        ("kind", ctypes.c_int), ("status", wintypes.ULONG), ("session", wintypes.DWORD), ("restartable", wintypes.BOOL)]
+
+        api = ctypes.WinDLL("rstrtmgr")
+        session = wintypes.DWORD(0)
+        key = ctypes.create_unicode_buffer(33)
+        if api.RmStartSession(ctypes.byref(session), 0, key):
+            return None
+        try:
+            names = (wintypes.LPCWSTR * len(paths))(*paths)
+            if api.RmRegisterResources(session, len(paths), names, 0, None, 0, None):
+                return None
+            needed, count, reasons = wintypes.UINT(0), wintypes.UINT(32), wintypes.DWORD(0)
+            rows = (Info * 32)()
+            code = api.RmGetList(session, ctypes.byref(needed), ctypes.byref(count), rows, ctypes.byref(reasons))
+            return {rows[i].process.pid for i in range(count.value)} if code == 0 else None
+        finally:
+            api.RmEndSession(session)
+    except (AttributeError, OSError, ValueError):
+        return None
 
 
 def _safe(getter):
@@ -476,6 +603,49 @@ def _safe(getter):
         return getter()
     except Exception:
         return None
+
+
+CONFIDENCE_ORDER = {"medium": 0, "strong": 1, "high": 2}
+
+
+def _is_scrambled(item: dict[str, Any]) -> bool:
+    from engine.scanner import ENCRYPTED_CONTENT_IDS
+
+    return any(ind["id"] in ENCRYPTED_CONTENT_IDS or ind["id"] == "overwritten_blocks" for ind in item["indicators"])
+
+
+def _compare_with_backup(path: Path, item: dict[str, Any]) -> None:
+    """Use the last clean copy as a witness: was this file healthy before, and what changed?
+
+    Catches scrambling inside formats that have no checksums (video, bitmap pictures), and makes a verdict on a
+    damaged file certain when the previous version was fine."""
+    from engine.scanner import COMPRESSED_EXTENSIONS, MAGIC, OTHER_KNOWN_EXTENSIONS, TEXT_EXTENSIONS, effective_extension
+    from engine.structure import check_path, scrambled_since
+    from services.api.app.backup import BACKUP
+
+    known = (COMPRESSED_EXTENSIONS | TEXT_EXTENSIONS | set(MAGIC) | OTHER_KNOWN_EXTENSIONS) - {".bin", ".dat", ".db", ".sqlite", ".iso", ".pst", ".ost", ".mdb", ".accdb"}
+    risk = int(item["risk"])
+    if risk >= 75 or effective_extension(path.name)[0] not in known:
+        return
+    try:
+        before = BACKUP.clean_copy_path(path)
+        if before is None:
+            return
+        points, evidence = 0, ""
+        if any(ind["id"] == "partly_scrambled" for ind in item["indicators"]):
+            if check_path(before, text=effective_extension(path.name)[0] in TEXT_EXTENSIONS).state != "broken":
+                points, evidence = 30, "The last backup of this file is healthy; this version is damaged inside"
+        else:
+            changed, total = scrambled_since(before, path)
+            if changed:
+                points, evidence = 60, f"{changed} of {total} blocks were overwritten with random data since the last backup"
+    except OSError:
+        return
+    if points:
+        item["indicators"] = list(item["indicators"]) + [{"id": "overwritten_blocks", "title": "Healthy before, scrambled now", "evidence": evidence, "points": points}]
+        item["risk"] = min(100, risk + points)
+        item["severity"] = _severity(int(item["risk"]))
+        item["verdict"] = "Likely ransomware activity" if int(item["risk"]) >= 75 else "Suspicious: investigate"
 
 
 # --------------------------------------------------------------------------- live monitor
@@ -486,7 +656,11 @@ class LiveMonitor:
         self.sampler = ProcessSampler(on_command=self._command_alert)
         self._observer = None
         self._queue: queue.Queue[tuple[str, str]] = queue.Queue()
-        self._pending: dict[str, tuple[float, str]] = {}
+        self._pending: dict[str, tuple[float, float, str]] = {}  # path -> first change, last change, what happened
+        self._changes: deque[tuple[float, str]] = deque(maxlen=2000)
+        self._damage: deque[tuple[float, str]] = deque(maxlen=2000)
+        self._handled: dict[tuple[Any, Any], dict[str, Any]] = {}
+        self._trusted: set[tuple[Any, Any]] = set()
         self._worker: threading.Thread | None = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -632,28 +806,104 @@ class LiveMonitor:
     # ---------------------------------------------------------------- events
     def enqueue(self, path: str, op: str) -> None:
         self.events_seen += 1
+        self._changes.append((time.time(), path))
         self._queue.put((path, op))
+
+    def _touched(self, seconds: float) -> list[str]:
+        """Different files changed in the last `seconds`."""
+        cutoff = time.time() - seconds
+        return list({path for at, path in list(self._changes) if at >= cutoff})
+
+    def _take_events(self) -> None:
+        """Move everything that is waiting into the list of files to check."""
+        try:
+            path, op = self._queue.get(timeout=0.1)
+            for _ in range(5000):
+                now = time.time()
+                first, _last, before = self._pending.get(path, (now, now, op))
+                self._pending[path] = (first, now, "renamed" if before == "renamed" else op)
+                path, op = self._queue.get_nowait()
+        except queue.Empty:
+            pass
+
+    def _due(self) -> list[tuple[str, str, bool]]:
+        """Files to check now: (path, what happened, still changing). Renamed files first, then the oldest."""
+        now = time.time()
+        rush = len(self._pending) >= RUSH_FILES or len(self._touched(RUSH_WINDOW_SECONDS)) >= RUSH_FILES
+        if rush:
+            self.sampler.hurry()
+        pause = RUSH_DEBOUNCE_SECONDS if rush else DEBOUNCE_SECONDS
+        ready = [(op != "renamed", first, path, op, now - last < pause) for path, (first, last, op) in self._pending.items()
+                 if now - last >= pause or now - first >= MAX_WAIT_SECONDS]
+        ready.sort()
+        due = [(path, op, busy) for _renamed, _first, path, op, busy in ready[:BATCH_FILES if self._handled or not rush else FIRST_LOOK_FILES]]
+        for path, _op, _busy in due:
+            self._pending.pop(path, None)
+        return due
 
     def _work(self) -> None:
         while not self._stop.is_set():
-            try:
-                path, op = self._queue.get(timeout=0.25)
-                previous = self._pending.get(path)
-                self._pending[path] = (time.time() + DEBOUNCE_SECONDS, "renamed" if previous and previous[1] == "renamed" else op)
-                continue
-            except queue.Empty:
-                pass
-            due = [(p, op) for p, (when, op) in list(self._pending.items()) if when <= time.time()]
+            self._take_events()
+            due = self._due()
             if not due:
                 continue
-            for p, _op in due:
-                self._pending.pop(p, None)
             try:
-                self.process_paths(due)
+                self.process_paths([(path, op) for path, op, _busy in due], busy={path for path, _op, busy in due if busy})
             except Exception:
                 logger.exception("live scan batch failed")
 
-    def process_paths(self, items: list[tuple[str, str]], *, source: str = "Live protection") -> list[dict[str, Any]]:
+    # ---------------------------------------------------------------- who is doing this?
+    def trust_process(self, proc: dict[str, Any]) -> None:
+        """An administrator resumed this program: do not pause it again while it runs."""
+        self._trusted.add((proc.get("pid"), proc.get("create_time")))
+
+    def identify_writer(self, paths: list[str]) -> dict[str, Any] | None:
+        if not paths:
+            return None
+        self.sampler.sample(check_commands=False)
+        touched = self._touched(ATTACK_WINDOW_SECONDS)
+        best = None
+        for path in paths[:4]:
+            found = self.sampler.attribute(path, touched=touched)
+            if found and (best is None or CONFIDENCE_ORDER[found["confidence"]] > CONFIDENCE_ORDER[best["confidence"]]):
+                best = found
+            if best and best["confidence"] == "high":
+                break
+        return best
+
+    def _halt_writer(self, batch: list[dict[str, Any]]) -> None:
+        """Deal with the program behind freshly damaged files before anything slower happens."""
+        from services.api.app.protection import AUTO_STOP_RISK, PAUSED, PROTECTION, QUARANTINE_RISK, stop_process
+
+        suspicious = [item for item in batch if int(item["risk"]) >= 25]
+        if not suspicious:
+            return
+        damaged = [item for item in suspicious if int(item["risk"]) >= QUARANTINE_RISK and _is_scrambled(item) and PROTECTION._released_match(item) is None]
+        now = time.time()
+        self._damage.extend((now, str(item["path"])) for item in damaged)
+        writer = self.identify_writer([str(item["path"]) for item in damaged or suspicious])
+        for item in suspicious:
+            item["process"] = writer
+        if not writer or not damaged or PROTECTION.mode != "automatic":
+            return
+        key = (writer["pid"], writer["create_time"])
+        if key in self._trusted:
+            return
+        action = self._handled.get(key)
+        if action is None or action["status"] == "failed":
+            recent = {path for at, path in self._damage if now - at <= ATTACK_WINDOW_SECONDS}
+            if writer["confidence"] == "high" and max(int(item["risk"]) for item in damaged) >= AUTO_STOP_RISK:
+                action = stop_process(writer)
+            elif writer["confidence"] == "strong" and len(recent) >= ATTACK_MIN_FILES:
+                action = PAUSED.pause(writer, f"{len(recent)} files were scrambled within {ATTACK_WINDOW_SECONDS} seconds and this program did the writing.")
+            else:
+                return
+            self._handled[key] = action
+            logger.warning("attack response: %s", action["detail"])
+        for item in damaged:
+            item["process_action"] = action
+
+    def process_paths(self, items: list[tuple[str, str]], *, source: str = "Live protection", busy: set[str] = frozenset()) -> list[dict[str, Any]]:  # type: ignore[assignment]
         from engine.scanner import scan_path
         from services.api.app.canary import CANARY
 
@@ -670,11 +920,15 @@ class LiveMonitor:
             result = scan_path(path)
             if result is None:
                 continue
+            if raw in busy and result.risk < 75:  # a half-written file always looks damaged: decide when it is finished
+                self._pending.setdefault(raw, (time.time(), time.time(), op))
+                continue
             self.files_scanned += 1
             item = result.to_dict()
             item["id"] = f"live:{uuid4()}"
             item["operation"] = op
-            if any(ind["id"] == "high_entropy" for ind in item["indicators"]):
+            _compare_with_backup(path, item)
+            if _is_scrambled(item):
                 now = time.time()
                 self._burst.append(now)
                 while self._burst and now - self._burst[0] > BURST_WINDOW_SECONDS:
@@ -685,13 +939,15 @@ class LiveMonitor:
                         "evidence": f"{len(self._burst)} encrypted-looking files changed in the last {BURST_WINDOW_SECONDS} s", "points": 25}]
                     item["risk"] = min(100, int(item["risk"]) + 25)
                     item["severity"] = _severity(int(item["risk"]))
-            if int(item["risk"]) >= 25:
-                item["process"] = self.sampler.attribute(str(path))
             batch.append(item)
             if int(item["risk"]) < 25:
                 self._backup(path, int(item["risk"]))
         if not batch:
             return []
+        try:
+            self._halt_writer(batch)
+        except Exception:
+            logger.exception("could not deal with the writing program")
         ACTIVITY.add(len(batch), sum(1 for item in batch if int(item["risk"]) >= 25))
         folder_of = {item["id"]: self._folder_for(item.get("path") or "") for item in batch}
         for item in batch:
@@ -896,6 +1152,7 @@ class LiveMonitor:
                 "command_rules": len(SUSPICIOUS_COMMANDS),
             },
             "errors": self.errors,
+            "waiting": len(self._pending),
             "baseline": self.baseline,
             "files_backed_up": self.backed_up,
             "suggested_folders": default_folders(),

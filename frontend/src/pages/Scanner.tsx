@@ -76,7 +76,7 @@ function ResultCard({ result }: { result: ScanResult }) {
           {result.probability != null ? (
             <div className="mt-2 text-xs text-gray-300" title={PROBABILITY_HELP} data-testid="probability">
               Estimated probability of ransomware: <span className="font-semibold text-white">{formatProbability(result.probability)}</span>
-              <span className="text-gray-500"> (from the risk score, measured on generated test files)</span>
+              <span className="text-gray-500"> (from the risk score, measured on test files)</span>
             </div>
           ) : null}
           <div className="mt-3"><EntropyBar entropy={result.entropy} /></div>

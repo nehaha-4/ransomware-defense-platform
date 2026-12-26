@@ -2,12 +2,13 @@
 
 The risk score is an evidence index: points added up, not a chance. This module
 adds a second number next to it, "how often was a file with this score really
-ransomware?", measured on the project's own generated test files:
+ransomware?", measured on test files:
 
-* fit:   6,000 generated files (5 seeds the classifier was not trained on);
-* check: 3,000 other generated files (5 further seeds).
+* fit:   6,000 generated files (5 seeds) and the real training files;
+* check: 3,000 other generated files (5 further seeds) and the real files kept aside,
+  including those encrypted by ransomware families that are in no training file.
 
-Half of the files are ransomware-style. Of the normal half, 15 % are "awkward"
+Half of the generated files are ransomware-style. Of the normal half, 15 % are "awkward"
 normal files that a scanner can mistake for an attack (see `awkward_normal`: a
 photo saved with the wrong extension, a password-protected document, a file the
 user encrypted, an article about ransomware, ...). Without them every score from
@@ -18,7 +19,7 @@ Method: isotonic regression (pool-adjacent-violators), which only assumes that a
 higher score never means a lower probability, with a small prior so that no
 score is ever reported as exactly 0 or 100 %.
 
-What the number is NOT: it does not come from real attacks, and ransomware is far
+What the number is NOT: it does not come from attacks on a running PC, and ransomware is far
 rarer on a normal PC than in these test files. Read it as "on our test files". The risk score, the verdicts and the automatic decisions do not use
 it. Decoy, process and network alerts have no probability, because the test files
 contain no such events.
@@ -37,14 +38,14 @@ from bisect import bisect_left
 from pathlib import Path
 from typing import Any, Iterable
 
-VERSION = "risk-cal-1"
+VERSION = "risk-cal-2"
 BUNDLED = Path(__file__).with_name("risk_calibration.json")
 FIT_SEEDS = (4001, 4002, 4003, 4004, 4005)
 CHECK_SEEDS = (5001, 5002, 5003, 5004, 5005)
 FIT_FILES_PER_SEED = 1200
 CHECK_FILES_PER_SEED = 600
 AWKWARD_SHARE = 0.15  # share of the normal files that look unusual (assumption, see the module text)
-NOTE = "Measured on generated test files (half of them ransomware-style), not on real attacks."
+NOTE = "Measured on real and generated test files (about half of them encrypted), not during live attacks."
 
 Pair = tuple[int, int]  # (risk 0-100, 1 = ransomware)
 
@@ -119,14 +120,14 @@ def evaluate(points: list[list[float]], pairs: list[Pair]) -> dict[str, Any]:
 
 def awkward_normal(rng: random.Random) -> tuple[str, bytes, str]:
     """A harmless file that has something in common with an attack: (name, content, kind)."""
-    from engine.ml.file_model import _jpeg, _office, _text
+    from engine.ml.file_model import _jpeg, _office, _password_office, _text
 
     n = rng.randint(4000, 60000)
     kind = rng.choice(["wrong_extension", "password_document", "unknown_binary", "user_encrypted", "article", "recovery_guide", "utf16_text", "cut_download"])
     if kind == "wrong_extension":
         return "holiday.png", _jpeg(rng, n), "JPEG photo saved as .png"
     if kind == "password_document":  # Office stores these in an OLE container instead of a ZIP
-        return "salary.docx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + rng.randbytes(n), "password-protected Office document"
+        return "salary.docx", _password_office(rng, n), "password-protected Office document"
     if kind == "unknown_binary":
         return rng.choice(["game_save.dat", "phone.bak", "firmware.bin"]), gzip.compress(rng.randbytes(n)), "compressed data, unknown type"
     if kind == "user_encrypted":
@@ -160,15 +161,32 @@ def generated_pairs(seed: int, count: int) -> list[Pair]:
     return [(scan_bytes(name, data).risk, label) for name, data, label, _kind in generated_files(seed, count)]
 
 
+def real_pairs(split: str) -> list[Pair]:
+    """Risk scores of the real files behind engine/ml/real_file_rows.json.gz."""
+    from engine.ml.file_model import load_model, load_real_rows
+    from engine.scanner import ml_points
+
+    model = load_model()
+    pairs = []
+    for row in load_real_rows():
+        if row["split"] == split and not row["kind"].startswith("partly"):  # our own hard cases would distort the shares
+            extra = ml_points(row["rules"], model.probability(row["x"])) if model else 0
+            pairs.append((min(100, row["rules"] + extra), row["y"]))
+    return pairs
+
+
 def build(fit_seeds=FIT_SEEDS, check_seeds=CHECK_SEEDS, *, fit_files: int = FIT_FILES_PER_SEED,
           check_files: int = CHECK_FILES_PER_SEED, mapper=map) -> dict[str, Any]:
     fitted = [pair for chunk in mapper(generated_pairs, fit_seeds, [fit_files] * len(fit_seeds)) for pair in chunk]
     checked = [pair for chunk in mapper(generated_pairs, check_seeds, [check_files] * len(check_seeds)) for pair in chunk]
+    real_fit, real_check = real_pairs("train"), real_pairs("test")
+    fitted += real_fit
+    checked += real_check
     points = fit(fitted)
     return {"version": VERSION, "method": "isotonic regression", "built_at": time.time(), "note": NOTE,
             "awkward_share": AWKWARD_SHARE,
-            "fit": {"files": len(fitted), "seeds": list(fit_seeds)}, "points": points,
-            "check": {"seeds": list(check_seeds), **evaluate(points, checked)}}
+            "fit": {"files": len(fitted), "real_files": len(real_fit), "seeds": list(fit_seeds)}, "points": points,
+            "check": {"real_files": len(real_check), "seeds": list(check_seeds), **evaluate(points, checked)}}
 
 
 # --------------------------------------------------------------------------- use

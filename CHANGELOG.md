@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.8.0 (2026-12-26)
+
+### Added
+- **Protection without a window.** `start.bat` starts the platform in the background, it restarts itself after a crash, `stop.bat` turns it off. Administrators can switch on *Start with Windows* (current user only). New `services/api/app/background.py`, `GET/PUT /api/protection/always-on`.
+- **Pause instead of guess.** A program recognised by its writing pattern over several damaged files is frozen, not closed. Live Protection shows it with *Resume* and *Stop*. New `GET /api/protection/paused`, `POST /api/protection/paused/{pid}/resume` and `/stop`.
+- **Partly scrambled files.** `engine/structure.py` checks the inside of zip and Office files, PDF, JPEG, PNG, GIF, old Office files, gzip, 7z, MP3 and text. Files are also compared with their last clean backup.
+- **Real files.** Model and probability are now based on real files from the NapierOne research data set (including files encrypted by real ransomware) plus generated ones. See `docs/real-file-evaluation.md`.
+
+### Changed
+- Files are checked after 0.6 s, or 0.15 s when many change at once, and never later than about 2 s even if the changes do not stop.
+- Unknown endings behind a normal name, and files whose start is scrambled, score higher. A fully scrambled document now scores 85 (quarantined) instead of 55 to 60 (held).
+- Confidence in the writing program is high, strong or medium. Medium is shown as a guess and never triggers an action.
+
+### Fixed
+- Harmless text that only mentions ransomware, password-protected Office files and Windows update files no longer score as threats.
+
 ## 2.7.1 (2026-12-26)
 
 ### Fixed

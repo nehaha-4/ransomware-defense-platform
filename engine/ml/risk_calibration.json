@@ -1,11 +1,12 @@
 {
- "version": "risk-cal-1",
+ "version": "risk-cal-2",
  "method": "isotonic regression",
- "built_at": 1798031059.5182602,
- "note": "Measured on generated test files (half of them ransomware-style), not on real attacks.",
+ "built_at": 1798303646.332941,
+ "note": "Measured on real and generated test files (about half of them encrypted), not during live attacks.",
  "awkward_share": 0.15,
  "fit": {
-  "files": 6000,
+  "files": 10047,
+  "real_files": 4047,
   "seeds": [
    4001,
    4002,
@@ -17,42 +18,63 @@
  "points": [
   [
    0,
-   0.0048
+   0.001
   ],
   [
    5,
-   0.0319
+   0.004
+  ],
+  [
+   10,
+   0.004
+  ],
+  [
+   15,
+   0.3002
   ],
   [
    20,
-   0.2857
+   0.3002
   ],
   [
-   25,
-   0.6968
+   35,
+   0.3002
   ],
   [
    40,
-   0.6968
+   0.3002
+  ],
+  [
+   55,
+   0.997
   ],
   [
    60,
-   0.8821
+   0.997
+  ],
+  [
+   65,
+   0.997
   ],
   [
    75,
-   0.9872
+   0.997
   ],
   [
    80,
-   0.9872
+   0.997
   ],
   [
-   95,
-   0.9872
+   85,
+   0.997
+  ],
+  [
+   100,
+   0.997
   ]
  ],
  "check": {
+  "real_files": 4050,
   "seeds": [
    5001,
    5002,
@@ -60,66 +82,102 @@
    5004,
    5005
   ],
-  "files": 3000,
-  "ransomware": 1500,
-  "brier_score_as_probability": 0.1028,
-  "brier_calibrated": 0.0661,
-  "ece_score_as_probability": 0.1303,
-  "ece_calibrated": 0.0037,
+  "files": 7050,
+  "ransomware": 3000,
+  "brier_score_as_probability": 0.0277,
+  "brier_calibrated": 0.0094,
+  "ece_score_as_probability": 0.076,
+  "ece_calibrated": 0.0023,
   "by_score": [
    {
     "risk": 0,
-    "files": 419,
-    "share_ransomware": 0.0,
-    "probability": 0.0048
+    "files": 1490,
+    "share_ransomware": 0.0094,
+    "probability": 0.001
    },
    {
     "risk": 5,
-    "files": 876,
-    "share_ransomware": 0.0354,
-    "probability": 0.0319
+    "files": 2429,
+    "share_ransomware": 0.0016,
+    "probability": 0.004
+   },
+   {
+    "risk": 10,
+    "files": 1,
+    "share_ransomware": 0.0,
+    "probability": 0.004
+   },
+   {
+    "risk": 15,
+    "files": 120,
+    "share_ransomware": 0.3167,
+    "probability": 0.3002
    },
    {
     "risk": 20,
-    "files": 39,
-    "share_ransomware": 0.359,
-    "probability": 0.2857
+    "files": 8,
+    "share_ransomware": 0.25,
+    "probability": 0.3002
    },
    {
-    "risk": 25,
-    "files": 97,
-    "share_ransomware": 0.8454,
-    "probability": 0.6968
+    "risk": 35,
+    "files": 8,
+    "share_ransomware": 1.0,
+    "probability": 0.3002
    },
    {
     "risk": 40,
-    "files": 346,
-    "share_ransomware": 0.6387,
-    "probability": 0.6968
+    "files": 63,
+    "share_ransomware": 0.1429,
+    "probability": 0.3002
+   },
+   {
+    "risk": 45,
+    "files": 8,
+    "share_ransomware": 1.0,
+    "probability": 0.5325
+   },
+   {
+    "risk": 55,
+    "files": 334,
+    "share_ransomware": 1.0,
+    "probability": 0.997
    },
    {
     "risk": 60,
-    "files": 513,
-    "share_ransomware": 0.8791,
-    "probability": 0.8821
+    "files": 8,
+    "share_ransomware": 1.0,
+    "probability": 0.997
+   },
+   {
+    "risk": 65,
+    "files": 50,
+    "share_ransomware": 1.0,
+    "probability": 0.997
    },
    {
     "risk": 75,
-    "files": 190,
+    "files": 253,
     "share_ransomware": 1.0,
-    "probability": 0.9872
+    "probability": 0.997
    },
    {
     "risk": 80,
-    "files": 159,
+    "files": 303,
     "share_ransomware": 1.0,
-    "probability": 0.9872
+    "probability": 0.997
    },
    {
-    "risk": 95,
-    "files": 361,
-    "share_ransomware": 0.9751,
-    "probability": 0.9872
+    "risk": 85,
+    "files": 627,
+    "share_ransomware": 1.0,
+    "probability": 0.997
+   },
+   {
+    "risk": 100,
+    "files": 1348,
+    "share_ransomware": 0.9955,
+    "probability": 0.997
    }
   ]
  }

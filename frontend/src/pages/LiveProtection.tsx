@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
 import PageGuide from '../components/PageGuide'
 import Badge from '../components/Badge'
+import AlwaysOnCard from '../components/AlwaysOnCard'
 import DecoyCard from '../components/DecoyCard'
+import PausedPrograms from '../components/PausedPrograms'
 import { formatProbability, PROBABILITY_HELP } from '../components/TableBits'
 import {
   actOnThreat, getLiveStatus, getThreatQueue, MODE_INFO, scanFolderNow, setProtectionMode, STATE_LABEL, STATE_STYLE, timeAgo,
@@ -229,6 +231,8 @@ export default function LiveProtection() {
         </div>
       ) : null}
 
+      <PausedPrograms />
+
       <section className="card p-4 mb-5">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           <div>
@@ -255,6 +259,7 @@ export default function LiveProtection() {
         <Counter label="Suspicious commands" value={status?.process_sampler.commands_flagged ?? 0} tone="text-violet-300" />
       </div>
 
+      <AlwaysOnCard />
       <DecoyCard />
 
       <div className="grid gap-5 xl:grid-cols-[1fr_340px]">
@@ -308,7 +313,7 @@ export default function LiveProtection() {
             <p><span className="text-sky-300 font-semibold">Risk 25-49:</span> monitored and logged.</p>
             <p><span className="text-emerald-300 font-semibold">Benign:</span> released (for example a normal zip or photo).</p>
             <p><span className="text-rose-300 font-semibold">Decoy touched:</span> always risk 100, because nobody should change a decoy file.</p>
-            <p>If the program that wrote the file is identified with high confidence and risk is 90+, it is stopped automatically. System programs are never stopped.</p>
+            <p><span className="text-rose-300 font-semibold">The program behind it:</span> caught with the file open, it is stopped. Recognised only by its writing pattern, it is paused and you decide. A plain guess is only shown. System programs are never touched.</p>
             <p>Process watcher: {status?.process_sampler.running ? `${status.process_sampler.processes} processes, ${status.process_sampler.command_rules} command rules` : 'not running'}.</p>
           </section>
         </aside>
