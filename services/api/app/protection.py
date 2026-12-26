@@ -55,7 +55,6 @@ STATE_WORDS = {"quarantined": "quarantined automatically", "would_quarantine": "
 QUARANTINE_RISK = 75
 HOLD_RISK = 50
 MONITOR_RISK = 25
-AUTO_STOP_RISK = 90
 MAX_ITEMS = 1000
 
 
@@ -345,12 +344,9 @@ class ProtectionManager:
             if result["status"] != "succeeded":
                 entry["state"] = "held"
                 entry["decision"]["reasons"].append(f"Quarantine was not possible ({result['detail']}), so the file is held for review instead.")
-        proc = item.get("process") or {}
         if item.get("process_action"):  # live protection already dealt with the program
             entry["process_action"] = item["process_action"]
             entry["decision"]["reasons"].append(item["process_action"]["detail"])
-        elif mode == "automatic" and risk >= AUTO_STOP_RISK and proc.get("confidence") == "high":
-            entry["process_action"] = stop_process(proc)
         self._history(entry, "automatic", entry["state"], " ".join(entry["decision"]["reasons"]))
         with self._lock:
             self._load().insert(0, entry)

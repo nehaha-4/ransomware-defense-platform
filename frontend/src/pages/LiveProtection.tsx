@@ -313,7 +313,7 @@ export default function LiveProtection() {
             <p><span className="text-sky-300 font-semibold">Risk 25-49:</span> monitored and logged.</p>
             <p><span className="text-emerald-300 font-semibold">Benign:</span> released (for example a normal zip or photo).</p>
             <p><span className="text-rose-300 font-semibold">Decoy touched:</span> always risk 100, because nobody should change a decoy file.</p>
-            <p><span className="text-rose-300 font-semibold">The program behind it:</span> caught with the file open, it is stopped. Recognised only by its writing pattern, it is paused and you decide. A plain guess is only shown. System programs are never touched.</p>
+            <p><span className="text-rose-300 font-semibold">The program behind it:</span> when the evidence is strong and three or more files are damaged, it is paused and you decide. A plain guess is only shown. Nothing is closed automatically. System programs are never touched.</p>
             <p>Process watcher: {status?.process_sampler.running ? `${status.process_sampler.processes} processes, ${status.process_sampler.command_rules} command rules` : 'not running'}.</p>
           </section>
         </aside>

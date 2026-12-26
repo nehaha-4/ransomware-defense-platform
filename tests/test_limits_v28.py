@@ -184,6 +184,29 @@ def test_a_program_that_writes_a_little_is_not_blamed(tmp_path):
     assert ask(1_000_000) == "strong"
 
 
+def _ask(files: list[Path], *writers: tuple[str, str | None, int]) -> dict:
+    import services.api.app.live_monitor as lm
+
+    sampler = lm.ProcessSampler()
+    now = time.time()
+    for number, (name, exe, amount) in enumerate(writers):
+        sampler.recent.append({"at": now, "pid": 4_000_001 + number, "name": name, "exe": exe, "create_time": 1.0, "bytes": amount})
+    return sampler.attribute(str(files[0]), now, touched=[str(path) for path in files])
+
+
+def test_a_browser_is_not_blamed_for_files_that_explorer_unpacked(tmp_path):
+    files = [tmp_path / f"f{i}.docx.locked" for i in range(8)]
+    for path in files:
+        path.write_bytes(os.urandom(200_000))
+    firefox = "C:\\Program Files\\Mozilla Firefox\\firefox.exe"
+    # what happened on a real PC: a busy browser while Explorer unpacked a zip
+    assert _ask(files, ("firefox.exe", firefox, 21_000_000), ("explorer.exe", "C:\\Windows\\explorer.exe", 1_700_000))["confidence"] == "medium"
+    assert _ask(files, ("tool.exe", "C:\\Users\\me\\tool.exe", 4_000_000), ("explorer.exe", None, 1_700_000))["confidence"] == "medium"
+    assert _ask(files, ("firefox.exe", firefox, 1_700_000))["confidence"] == "medium", "an installed program needs more than a pattern"
+    assert _ask(files, ("tool.exe", "C:\\Users\\me\\tool.exe", 40_000_000))["confidence"] == "medium", "busy with something else"
+    assert _ask(files, ("tool.exe", "C:\\Users\\me\\tool.exe", 1_700_000), ("explorer.exe", None, 4_000))["confidence"] == "strong"
+
+
 def test_a_rush_of_files_is_checked_without_waiting_for_a_quiet_moment(live):  # noqa: F811
     _client, monitor, docs, _data = live
     now = time.time()
@@ -205,7 +228,7 @@ def test_always_on_is_for_administrators_and_reports_its_state(live):  # noqa: F
     assert set(state) == {"background", "windows", "autostart", "controlled_folder_access"}
     assert client.put("/api/protection/always-on", json={"autostart": True}, headers=user).status_code == 403
     health = client.get("/health").json()
-    assert health["version"] == "2.8.0" and health["background"] is False
+    assert health["version"] == "2.8.1" and health["background"] is False
 
 
 @pytest.mark.skipif(os.name == "nt", reason="uses its own port and process signals")

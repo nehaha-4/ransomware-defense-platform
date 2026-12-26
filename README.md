@@ -120,7 +120,7 @@ When the platform starts, it watches your **Desktop, Documents and Downloads** f
    | 25-49 | **Monitoring**: logged and watched |
    | benign | **Released**, for example a normal zip or photo |
 
-   The program behind it: caught with the damaged file open at risk 90+, it is **stopped**. Recognised by its writing pattern over several damaged files, it is **paused** until an administrator resumes or stops it. A guess is only shown. Windows system programs, the platform itself and its parent are never stopped.
+   The program behind it: with strong evidence over three or more damaged files, it is **paused** until an administrator resumes or stops it. A guess is only shown, and no program is closed automatically. Windows system programs, the platform itself and its parent are never stopped.
 3. **Administrator override** on **Live Protection**: *Hold*, *Release & restore* (puts back the exact original bytes, hash checked; the file is not flagged again), *Quarantine*, *Delete* (permanent), *Stop process*. Modes: **Automatic** (default), **Manual review** (nothing is moved until you decide) and **Simulate** (shows what it would do, changes nothing).
 4. **Contain an incident:** on **Response & Prevention**, *Stop Suspicious Activity* stops the writing program, quarantines all of the incident's files and reports each step in plain words.
 

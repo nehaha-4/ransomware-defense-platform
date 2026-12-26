@@ -36,7 +36,7 @@ from services.api.app.canary import CANARY
 from services.api.app.external_backup import EXTERNAL
 
 logger = logging.getLogger(__name__)
-APP_VERSION = "2.8.0"
+APP_VERSION = "2.8.1"
 FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
 
 

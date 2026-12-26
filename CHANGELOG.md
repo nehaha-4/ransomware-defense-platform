@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.8.1 (2026-12-26)
+
+### Fixed
+- **An innocent program could be paused.** On a Windows PC, Firefox was paused while Windows Explorer unpacked sample files: Explorer was left out of the comparison, so the busiest other program looked guilty. Windows' own programs are now counted. A program that wrote far more or far less than the damaged files hold is not suspected, and for installed programs the writing pattern alone is never enough.
+- Programs are only paused automatically, never closed.
+- Finding the program behind an attack needs less time on Windows. Slow checks are noted in `data/logs/platform.log`.
+
 ## 2.8.0 (2026-12-26)
 
 ### Added

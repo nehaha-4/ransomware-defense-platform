@@ -264,11 +264,11 @@ class CanaryManager:
         from rdp_common.schemas.risk import ContributingSignal, RiskScore
         from services.api.app import standalone
         from services.api.app.live_monitor import ACTIVITY, LIVE, _writer_info
-        from services.api.app.protection import AUTO_STOP_RISK, PAUSED, PROTECTION, stop_process
+        from services.api.app.protection import PAUSED, PROTECTION
 
         writer = LIVE.identify_writer([item["path"] for item in tripped])
         action = None
-        if writer and writer.get("confidence") == "strong" and PROTECTION.mode == "automatic":
+        if writer and writer.get("confidence") in {"strong", "high"} and PROTECTION.mode == "automatic":
             action = PAUSED.pause(writer, "It changed a decoy file.")  # before the slower work below: every second counts
         listed = "; ".join(f"{item['name']} ({item['what']})" for item in tripped[:6])
         actions = ["Check the watched folders for other changed files and disconnect the computer from the network if there are any",
@@ -303,16 +303,12 @@ class CanaryManager:
             logger.exception("could not record the decoy alert")
         ACTIVITY.add(0, len(rows))
         LIVE.threats += len(rows)
-        handled = False
         for item, row in zip(tripped, rows):
             if item["problem"] == "changed":  # still on disk: the normal automatic response takes over
                 try:
-                    handled = PROTECTION.handle_detection(row, event_id, SOURCE) is not None or handled
+                    PROTECTION.handle_detection(row, event_id, SOURCE)
                 except Exception:
                     logger.exception("automatic response to the decoy failed")
-        if writer and PROTECTION.mode == "automatic" and score.risk >= AUTO_STOP_RISK:
-            if writer.get("confidence") == "high" and not handled:
-                logger.warning("decoy tripwire: %s", stop_process(writer)["detail"])
         for item, row in zip(tripped, rows):
             LIVE._add_feed(row, kind="decoy", folder=item["folder"], risk_event_id=event_id)
         logger.warning("decoy files tripped: %s", listed)

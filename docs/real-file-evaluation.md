@@ -44,12 +44,15 @@ The machine-learning model alone, on 4,958 test files including the partly scram
 
 A harmless script overwrote copies of files in one test folder. The computer ran Linux. The numbers on a Windows laptop will differ.
 
-| Pretend attack | v2.7.1 | v2.8 |
+| Pretend attack | v2.7.1 | v2.8.1 |
 |---|---|---|
-| 400 files, 50 ms between files, renamed | all 400 scrambled | 7, 13 and 14 scrambled in three runs; program paused after 0.4 to 0.7 s |
-| 1,000 files, 10 ms between files, name kept | not measured | 48 scrambled in each of three runs; program paused after about 0.55 s |
+| 400 files, 50 ms between files, renamed | all 400 scrambled | 13, 27 and 27 scrambled in three runs; program paused after 0.7 to 1.4 s |
+| The same while another program writes about 10 MB per second | not measured | 44 and 45 scrambled in two runs; the right program paused after about 2.3 s |
+| 1,000 files, 10 ms between files, name kept | not measured | 52 to 57 scrambled in three runs; program paused after 0.6 to 0.7 s |
 | 1,500 files at full speed (1.0 s in total) | not measured | all scrambled before the reaction; the backups are the answer here |
 | 320 normal files copied quickly | not measured | nothing flagged, nothing paused |
+
+Version 2.8.0 reacted a little earlier (7 to 14 files), but on a real Windows PC it paused Firefox by mistake while Windows Explorer unpacked a zip of sample files. Version 2.8.1 asks for more evidence before it pauses a program, which costs a few files. The reaction time on Windows has not been measured. One observation: with 2.8.0 a batch of up to twelve files took several seconds to handle on a busy laptop.
 
 ## What is still not solved
 
