@@ -408,7 +408,7 @@ export default function Dashboard(){
           <HorizontalBars data={sourceCounts} colors={[SERIES[0], SERIES[1], SERIES[2]]} emptyText="No filesystem, host, or network telemetry is available." />
         </ChartCard>
         <ChartCard className="xl:col-span-2" title="Response status" subtitle={protection ? 'What Live Protection did with the files it flagged' : 'Latest persisted response decisions'}
-          footnote={protection ? 'Every file is counted once, by its current state on the Live Protection page.' : 'A dry-run is not a successful host action.'}>
+          footnote={protection ? 'Counts the entries in Live Protection; a file flagged twice has two entries. Monitoring includes files that were only logged.' : 'A dry-run is not a successful host action.'}>
           {protection || responseAvailable ? (
             <HorizontalBars
               data={responseCounts.map(({ status, count }) => ({ label: status, count }))}
