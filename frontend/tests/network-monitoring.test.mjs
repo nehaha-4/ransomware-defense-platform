@@ -41,7 +41,7 @@ test('Network Monitoring renders capture and existing socket sections', () => {
   assert.match(markup, /Start Capture/)
   assert.match(markup, /Stop Capture/)
   assert.match(markup, /Captured packet metadata/)
-  assert.match(markup, /Connection monitoring \(psutil\)/)
+  assert.match(markup, /Live connections on this PC/)
   assert.match(markup, /Payload capture: disabled/)
   assert.match(markup, /Process attribution/)
   assert.match(markup, /DNS query/)

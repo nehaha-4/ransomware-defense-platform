@@ -33,7 +33,7 @@ export const GUIDES: Record<string, Guide> = {
   network: {
     what: 'Network monitoring and live packet capture: which program is connected to which address, how many connections there are, and the traffic volume.',
     how: ['Much ransomware contacts its operators or copies data out before encrypting, so unusual traffic can be an early warning.', 'It points out sudden bursts of connections, repeated connections to one address, unusual ports, a very high packet rate and one computer trying many ports.'],
-    tip: 'Packet capture on Windows needs Npcap (free, from npcap.com) and start.bat run as administrator.',
+    tip: 'Live connections always work. For packet capture, install Npcap (free, from npcap.com), then right-click start.bat and choose Run as administrator.',
   },
   response: {
     what: 'Incident response for each threat case: the evidence, the recommended steps, and the "Stop Suspicious Activity" button that contains the threat.',

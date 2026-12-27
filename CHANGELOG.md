@@ -10,6 +10,10 @@
 - **Statement analyser:** recognises 19 kinds of attacker statement, explains why, and suggests a reply that fits. Example statements can be tried with one click.
 - The threat window shrinks to a small button after 12 seconds, only shows cases of the last 30 minutes, and Dismiss no longer brings up the next older case.
 - Dashboard threat table, Live Protection cards, Audit Logs, File Entropy and Response tables: no more overlapping text; times are shown in local time.
+- Alert Center shows above the list that it is live: when it last checked and how old the newest alert is. The Acknowledge link is no longer cut off on smaller windows.
+- A new serious threat no longer moves you away from the Alert Center, Live Scanner, Network Monitoring or Negotiation Simulator; the threat window still appears.
+- Host Monitoring no longer marks a program as suspicious when it was only a guess.
+- Network Monitoring shows the live connections first. Packet capture suggests the network that is in use instead of the internal loopback one, and "Run as administrator" on `start.bat` now also works when protection is already running.
 - Help text of Network Monitoring and Alert Center describes only what the platform does.
 
 ## 2.8.2 (2026-12-26)

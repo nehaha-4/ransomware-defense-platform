@@ -73,7 +73,7 @@ export default function ThreatResponsePopup({ operatorToken }: { operatorToken: 
         const currentTime = Date.parse(previous.updated_at || previous.detected_at || '')
         return Number.isFinite(nextTime) && nextTime >= currentTime ? item : previous
       })
-      const watchingLive = /^\/(protection|detection)/.test(window.location.pathname)
+      const watchingLive = /^\/(alerts|scanner|negotiation|network|protection|detection)/.test(window.location.pathname)
       if (allowNavigation && !watchingLive && newlyHighRisk && !routedIds.has(item.incident_id)) {
         routedIds.add(item.incident_id)
         navigate(`/response?case=${encodeURIComponent(item.incident_id)}`)

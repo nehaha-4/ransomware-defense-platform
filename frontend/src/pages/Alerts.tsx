@@ -40,6 +40,18 @@ export function formatDuration(ms: number): string {
   return hours % 24 ? `${days} d ${hours % 24} h` : `${days} d`
 }
 
+/** "5 min ago", for showing how fresh the newest alert is. */
+export function formatAgo(iso: string, now = Date.now()): string {
+  const ms = now - Date.parse(iso)
+  return ms < 60_000 ? 'just now' : `${formatDuration(ms)} ago`
+}
+
+/** Older stored alerts list signals by their internal names; file names keep their underscores. */
+export function readableMessage(message: string): string {
+  const at = message.indexOf('Signals: ')
+  return at < 0 ? message : message.slice(0, at) + message.slice(at).replace(/_/g, ' ')
+}
+
 /** Mean time between an alert and its acknowledgement, for alerts raised in the last 7 days. */
 export function meanAcknowledgeMs(alerts: OperatorAlert[], now = Date.now()): number | null {
   const times = alerts
@@ -68,7 +80,7 @@ function exportCsv(alerts: OperatorAlert[]) {
 
 export default function Alerts() {
   const role = useRole()
-  const { alerts, unreadCount, acknowledge, acknowledgeAll, clearHistory, raiseTestAlert, lastCheck } = useAlerts()
+  const { alerts, unreadCount, acknowledge, acknowledgeAll, clearHistory, raiseTestAlert, lastCheck, apiOnline } = useAlerts()
   const { alertThreshold } = usePreferences()
   const [severity, setSeverity] = useState<string>('all')
   const [state, setState] = useState<'all' | 'open' | 'acknowledged'>('all')
@@ -128,6 +140,15 @@ export default function Alerts() {
       </div>
 
       <section className="card mt-4 p-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-3 text-xs text-gray-400" data-testid="alerts-live">
+          <span className={`inline-flex items-center gap-1.5 font-semibold ${apiOnline === false ? 'text-red-300' : 'text-emerald-300'}`}>
+            <span className={`w-2 h-2 rounded-full ${apiOnline === false ? 'bg-red-400' : 'bg-emerald-400 animate-pulse'}`} />
+            {apiOnline === false ? 'Not connected' : 'Live'}
+          </span>
+          <span>{lastCheck ? `Last checked ${new Date(lastCheck).toLocaleTimeString()}` : 'Checking…'}</span>
+          <span>{alerts.length ? `Newest alert ${formatAgo(alerts[0].createdAt)}` : 'No alerts yet'}</span>
+          <span>New alerts appear here by themselves.</span>
+        </div>
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <select className="input" value={severity} onChange={event => setSeverity(event.target.value)} aria-label="Severity filter">
             <option value="all">All severities</option>
@@ -151,18 +172,23 @@ export default function Alerts() {
                 const style = ALERT_STYLE[alert.severity] ?? ALERT_STYLE.info
                 return (
                   <tr key={alert.id} className="border-t border-gray-800 align-top">
-                    <td className="py-2.5 pr-3 whitespace-nowrap text-gray-300">{new Date(alert.createdAt).toLocaleString()}</td>
+                    <td className="py-2.5 pr-3 whitespace-nowrap text-gray-300">
+                      <div>{new Date(alert.createdAt).toLocaleTimeString()}</div>
+                      <div className="text-xs text-gray-500">{new Date(alert.createdAt).toLocaleDateString()}</div>
+                    </td>
                     <td className="py-2.5 pr-3"><span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${style.chip}`}>{alert.severity.toUpperCase()}</span></td>
                     <td className="py-2.5 pr-3 max-w-xl">
                       <div className="font-medium text-gray-100">{alert.title}{alert.demo ? <span className="ml-2 text-[10px] text-amber-300">DEMO</span> : null}</div>
-                      <div className="text-xs text-gray-400 mt-0.5">{alert.message}</div>
+                      <div className="text-xs text-gray-400 mt-0.5 [overflow-wrap:anywhere]">{readableMessage(alert.message)}</div>
                     </td>
                     <td className="py-2.5 pr-3 text-gray-300">{alert.hostId ?? '—'}</td>
                     <td className="py-2.5 pr-3 tabular-nums">{alert.risk ?? '—'}</td>
                     <td className="py-2.5 pr-3">{alert.acknowledged ? <span className="text-emerald-300 text-xs">Acknowledged</span> : <span className="text-amber-300 text-xs font-semibold">Open</span>}</td>
                     <td className="py-2.5 whitespace-nowrap text-xs">
-                      {!alert.acknowledged ? <button className="text-sky-300 hover:underline mr-3" onClick={() => acknowledge(alert.id)}>Acknowledge</button> : null}
+                      <div className="flex flex-col items-start gap-1">
+                      {!alert.acknowledged ? <button className="text-sky-300 hover:underline" onClick={() => acknowledge(alert.id)}>Acknowledge</button> : null}
                       {alert.riskEventId && !alert.demo ? <Link className="text-sky-300 hover:underline" to={`/detection/${alert.riskEventId}`}>Investigate</Link> : null}
+                      </div>
                     </td>
                   </tr>
                 )

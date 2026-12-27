@@ -8,6 +8,7 @@ import logging
 import os
 import platform
 import queue
+import socket
 import threading
 import time
 import uuid
@@ -492,7 +493,7 @@ def _windows_npcap_installed() -> bool:
         return False
 
 
-def _is_elevated() -> bool:
+def is_elevated() -> bool:
     if platform.system() == "Windows":
         try:
             return bool(ctypes.windll.shell32.IsUserAnAdmin())
@@ -508,10 +509,22 @@ def _scapy_interfaces() -> list[str]:
     return [str(item) for item in get_if_list()]
 
 
+def _internet_address() -> str | None:
+    """This PC's own address on the network it uses for the internet. Connecting a UDP socket sends nothing."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 9))  # documentation address: only asks the system which route it would take
+            return str(probe.getsockname()[0])
+    except OSError:
+        return None
+
+
 def _scapy_interface_details() -> tuple[dict[str, str], str | None]:
     from scapy.all import conf
 
     labels: dict[str, str] = {}
+    own_address = _internet_address()
+    in_use: str | None = None
     for iface in conf.ifaces.values():
         name = str(getattr(iface, "network_name", "") or "")
         if not name:
@@ -523,6 +536,10 @@ def _scapy_interface_details() -> tuple[dict[str, str], str | None]:
             for address in family_addresses
         ]
         labels[name] = f"{description} ({', '.join(addresses)})" if addresses else description
+        if own_address and own_address in addresses:
+            in_use = name
+    if in_use:
+        return labels, in_use
     try:
         default_interface = str(conf.route.route("0.0.0.0")[0])
     except (AttributeError, IndexError, OSError, TypeError, ValueError):
@@ -701,8 +718,8 @@ class PacketCaptureManager:
                 return "Driver unavailable", "Scapy could not load its packet capture provider."
             if not conf.use_pcap:
                 return "Driver unavailable", "Scapy is not using the Npcap/libpcap capture provider."
-        if not _is_elevated():
-            return "Permission required", "Capture requires an elevated API process. The application will not elevate itself."
+        if not is_elevated():
+            return "Permission required", "Packet capture needs administrator rights. Right-click start.bat and choose \"Run as administrator\"."
         return "Ready", None
 
     def interfaces(self) -> dict[str, object]:

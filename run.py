@@ -65,6 +65,7 @@ def running(port: int) -> dict | None:
 
 
 def start_background(port: int, *, browser: bool) -> int:
+    from engine.monitoring.net.packet_capture import is_elevated
     from services.api.app.background import data_dir, launch
 
     url = f"http://127.0.0.1:{port}"
@@ -73,6 +74,13 @@ def start_background(port: int, *, browser: bool) -> int:
         print("\n  The platform is still running in an older window.")
         print("  Close that black window first, then double-click start.bat again.\n")
         return 1
+    if current and not current.get("administrator") and is_elevated():
+        # "Run as administrator" while a normal copy is running: replace it, or packet capture would stay blocked.
+        print("\n  Restarting protection with administrator rights...")
+        if stop(port) != 0:
+            return 1
+        time.sleep(2)  # the old supervisor needs a moment to see the stop request before launch() clears it
+        current = None
     if current:
         print("\n  Protection is already running.")
     else:

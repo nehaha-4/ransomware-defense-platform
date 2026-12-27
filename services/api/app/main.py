@@ -27,7 +27,7 @@ from services.api.app.api_packet_capture import (
     router as packet_capture_router,
     shutdown_packet_capture,
 )
-from engine.monitoring.net.packet_capture import PacketCaptureError
+from engine.monitoring.net.packet_capture import PacketCaptureError, is_elevated
 
 from services.api.app.api_extras import router as extras_router
 from services.api.app.api_ml import router as ml_router
@@ -99,6 +99,7 @@ def health() -> dict[str, object]:
     payload["auth_required"] = auth_required()
     payload["version"] = APP_VERSION
     payload["background"] = os.environ.get("RDP_BACKGROUND") == "1"
+    payload["administrator"] = is_elevated()
     return payload
 
 

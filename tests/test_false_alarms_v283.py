@@ -3,6 +3,7 @@
 import base64
 import os
 import subprocess
+import time
 import zlib
 from pathlib import Path
 
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def pdf(encode, filters: bytes, parts: int = 12) -> bytes:
-    out = b"%PDF-1.4\n"
+    out = b"%%%s-1.4\n" % b"PDF"  # written apart, or this file itself would look like a damaged PDF
     for n in range(parts):
         text = "".join(f"BT ({n} {i} {i * 7919 % 1000} lecture notes) Tj ET\n" for i in range(200)).encode()
         body = encode(text)
@@ -84,3 +85,43 @@ def test_guess_is_never_an_instruction_to_stop():
     old = ["Stop OneDrive.Sync.Service.exe (PID 6436): busiest disk writer at that moment (1 KB); this is a guess as the writer", "Review files"]
     assert _actions({"recommended_actions": old})[0] == "Review files"
     assert not any(step.startswith("Stop") for step in _actions({"recommended_actions": old}))
+
+
+@pytest.mark.parametrize("confidence, level", [("medium", "medium"), ("strong", "high")])
+def test_host_monitoring_does_not_accuse_a_guessed_program(monkeypatch, confidence, level):
+    from services.api.app import api_live
+
+    proc = {"pid": os.getpid(), "name": "firefox.exe", "confidence": confidence, "method": "writing pattern"}
+    monkeypatch.setattr(api_live.LIVE, "feed", [{"name": "a.docx.locked", "risk": 100, "at": time.time(), "process": proc}])
+    row = next(item for item in api_live._ProcessTable()._build()["items"] if item["pid"] == os.getpid())
+    assert row["level"] == level
+
+
+@pytest.mark.parametrize("elevated, was_elevated, restarted", [(True, False, True), (True, True, False), (False, False, False)])
+def test_run_as_administrator_replaces_a_normal_background_copy(monkeypatch, elevated, was_elevated, restarted):
+    import run
+    from engine.monitoring.net import packet_capture
+    from services.api.app import background
+
+    calls = []
+    monkeypatch.setattr(packet_capture, "is_elevated", lambda: elevated)
+    monkeypatch.setattr(run, "running", lambda _port: {"service": "api", "background": True, "administrator": was_elevated})
+    monkeypatch.setattr(run, "stop", lambda _port: calls.append("stop") or 0)
+    monkeypatch.setattr(run.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(background, "launch", lambda _port: calls.append("launch"))
+    assert run.start_background(8000, browser=False) == 0
+    assert calls == (["stop", "launch"] if restarted else [])
+
+
+def test_capture_suggests_the_network_in_use(monkeypatch):
+    scapy_all = pytest.importorskip("scapy.all")
+    from types import SimpleNamespace as Iface
+
+    from engine.monitoring.net import packet_capture
+
+    cards = {"lo": Iface(network_name="npf_lo", description="Software Loopback Interface 1", ips={4: ["127.0.0.1"]}),
+             "wifi": Iface(network_name="npf_wifi", description="Wi-Fi card", ips={4: ["192.168.1.7"]})}
+    monkeypatch.setattr(scapy_all, "conf", Iface(ifaces=cards, route=None))
+    monkeypatch.setattr(packet_capture, "_internet_address", lambda: "192.168.1.7")
+    labels, default = packet_capture._scapy_interface_details()
+    assert default == "npf_wifi" and "npf_lo" in labels

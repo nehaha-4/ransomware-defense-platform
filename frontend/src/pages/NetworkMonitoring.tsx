@@ -209,7 +209,7 @@ export default function NetworkMonitoring() {
       else apiErrors.push(rejectionMessage(statusResult.reason, 'Could not load packet-capture status from the API.'))
       if (interfacesResult.status === 'fulfilled') {
         setInterfaces(interfacesResult.value)
-        setSelectedInterface(current => current || interfacesResult.value.default_interface || interfacesResult.value.items[0] || '')
+        setSelectedInterface(current => current || interfacesResult.value.default_interface || interfacesResult.value.items.find(name => !/loopback/i.test(`${name} ${interfacesResult.value.labels[name] ?? ''}`)) || interfacesResult.value.items[0] || '')
       } else {
         setInterfaces(null)
         apiErrors.push(rejectionMessage(interfacesResult.reason, 'Could not load capture interface status from the API.'))
@@ -326,10 +326,79 @@ export default function NetworkMonitoring() {
       <header>
         <h1 className="page-title">Network Monitoring</h1>
         <p className="text-sm text-gray-400">
-          Socket observations use psutil. Packet capture is opt-in, metadata-only, and requires a supported driver and permissions.
+          Live connections are always shown. Packet capture is optional: an administrator starts it, and it needs Npcap and administrator rights.
         </p>
       </header>
       <PageGuide page="network" />
+
+      <section className="bg-gray-800 border border-gray-700 p-4 rounded-lg space-y-3">
+        <div>
+          <h3 className="font-semibold">Live connections on this PC</h3>
+          <p className="text-sm text-gray-400">Which program is connected to which address right now, read from Windows every few seconds. This works without packet capture.</p>
+        </div>
+        <div className="text-sm text-gray-300 flex flex-wrap items-center gap-2">
+          <span>Last successful refresh: {socketLastUpdated ? new Date(socketLastUpdated).toLocaleTimeString() : 'Never'}</span>
+          <span>·</span>
+          <span>Source: {String(socketCollection?.live_or_historical ?? 'not loaded')}</span>
+          <span>·</span>
+          <span>Sensor enabled: {socketCollection?.sensor_enabled == null ? 'unknown' : socketCollection.sensor_enabled ? 'yes' : 'no'}</span>
+          <span>·</span>
+          <span>Live sockets: {socketCollection?.live_socket_count != null ? String(socketCollection.live_socket_count) : 'unavailable'}</span>
+        </div>
+        {socketDetail && socketAvailable === false ? <p className="text-sm text-red-300">{socketDetail}</p> : null}
+        {socketNotice ? <p className="text-sm text-amber-200">{socketNotice}</p> : null}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="bg-gray-900/50 p-3 rounded">
+            <h4 className="text-sm text-gray-300 mb-2">Socket protocol observations</h4>
+            {Object.entries(socketProtocols).map(([name, count]) => (
+              <div key={name} className="mb-2">
+                <div className="text-xs text-gray-300">{name}: {count}</div>
+                <div className="h-2 bg-gray-700 rounded"><div className="h-2 bg-sky-500 rounded" style={{ width: `${count / socketMaxProtocol * 100}%` }} /></div>
+              </div>
+            ))}
+            {Object.keys(socketProtocols).length === 0 ? <p className="text-sm text-gray-500">No stored socket samples.</p> : null}
+          </div>
+          <div className="bg-gray-900/50 p-3 rounded text-sm">
+            <h4 className="text-gray-300 mb-2">Top remote endpoints</h4>
+            {endpoints.map(item => <div key={item.endpoint} className="text-gray-200">{item.endpoint} · {item.count}</div>)}
+            {endpoints.length === 0 ? <p className="text-gray-500">No remote endpoints stored.</p> : null}
+          </div>
+        </div>
+        <div>
+          <div className="mb-2">
+            <label htmlFor="socket-protocol" className="text-sm text-gray-400 mr-2">Socket protocol</label>
+            <select id="socket-protocol" className="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-sm" value={socketProtocol} onChange={event => setSocketProtocol(event.target.value)}>
+              <option value="all">All protocols</option><option value="tcp">tcp</option><option value="udp">udp</option>
+            </select>
+          </div>
+          <div className="max-h-96 overflow-auto">
+          <table className="w-full min-w-[700px] text-sm">
+            <thead className="text-left text-gray-400 sticky top-0 bg-gray-800"><tr><th>Time</th><th>Local</th><th>Remote</th><th>Protocol</th><th>State</th><th>Process</th></tr></thead>
+            <tbody>
+              {visibleSocketRows.map(row => (
+                <tr key={row.id} className="border-t border-gray-700">
+                  <td className="py-2 text-gray-300 whitespace-nowrap">{new Date(row.timestamp).toLocaleString()}</td><td>{row.src_ip}:{row.src_port}</td>
+                  <td>{row.dst_ip ? `${row.dst_ip}:${row.dst_port ?? ''}` : 'none'}</td><td>{row.protocol}</td>
+                  <td>{row.status ?? 'unavailable'}</td><td>{row.process_name ?? (row.pid != null ? `pid ${row.pid}` : 'unavailable')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          </div>
+          {visibleSocketRows.length === 0 ? <p className="text-sm text-gray-500 mt-2">No socket rows available for this filter.</p> : null}
+        </div>
+        <div className="bg-gray-900/50 p-3 rounded">
+          <h4 className="text-sm text-gray-300 mb-2">Unusual connections</h4>
+          {socketFindings.slice(0, 5).map((item, index) => (
+            <div key={`${item.rule_id}-${item.summary}-${index}`} className="border-t border-gray-700 py-2 text-sm">
+              <div className="text-gray-100">{item.rule_id}: {item.summary}</div>
+              <div className="text-gray-400">{item.evidence}</div>
+              <div className="text-gray-500">{item.confidence_note}</div>
+            </div>
+          ))}
+          {socketFindings.length === 0 ? <p className="text-sm text-gray-500">No socket anomaly indicators reported.</p> : null}
+        </div>
+      </section>
 
       <section className="bg-gray-800 border border-gray-700 p-4 rounded-lg space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -360,10 +429,7 @@ export default function NetworkMonitoring() {
         {!capture.capture_enabled ? (
           <p className="text-sm text-amber-200">Packet capture is disabled in configuration. Enable <code>monitoring.network.packet_capture_enabled</code> to allow an operator to start it.</p>
         ) : null}
-        {capture.capture_enabled && !capture.stream_publish_enabled ? (
-          <p className="text-sm text-amber-200">Signed event streaming is not configured. Capture remains available locally; packet metadata stays in the bounded in-memory buffer.</p>
-        ) : null}
-        {interfaces?.reason ? <p className="text-sm text-amber-200">{interfaces.reason}</p> : null}
+        {interfaces?.reason && interfaces.reason !== capture.reason ? <p className="text-sm text-amber-200">{interfaces.reason}</p> : null}
         {captureError ? <p role="alert" className="text-sm text-red-300">{captureError}</p> : null}
         {captureApiError ? <p role="alert" className="text-sm text-red-300">{captureApiError}</p> : null}
         <div className="flex flex-wrap items-center gap-2">
@@ -378,7 +444,7 @@ export default function NetworkMonitoring() {
             <option value="">Select an interface</option>
             {(interfaces?.items ?? []).map(name => (
               <option key={name} value={name}>
-                {interfaces?.labels[name] ?? name}{interfaces?.default_interface === name ? ' (default route)' : ''}
+                {interfaces?.labels[name] ?? name}{interfaces?.default_interface === name ? ' (in use)' : ''}
               </option>
             ))}
           </select>
@@ -513,73 +579,6 @@ export default function NetworkMonitoring() {
                   : 'No packet metadata is retained. Start capture to observe traffic.'}
           </p>
         ) : null}
-      </section>
-
-      <section className="bg-gray-800 border border-gray-700 p-4 rounded-lg space-y-3">
-        <div>
-          <h3 className="font-semibold">Connection monitoring (psutil)</h3>
-          <p className="text-sm text-gray-400">Socket state snapshots are distinct from captured packets. Per-flow byte counts are not inferred.</p>
-        </div>
-        <div className="text-sm text-gray-300 flex flex-wrap items-center gap-2">
-          <span>Last successful refresh: {socketLastUpdated ? new Date(socketLastUpdated).toLocaleTimeString() : 'Never'}</span>
-          <span>·</span>
-          <span>Source: {String(socketCollection?.live_or_historical ?? 'not loaded')}</span>
-          <span>·</span>
-          <span>Sensor enabled: {socketCollection?.sensor_enabled == null ? 'unknown' : socketCollection.sensor_enabled ? 'yes' : 'no'}</span>
-          <span>·</span>
-          <span>Live sockets: {socketCollection?.live_socket_count != null ? String(socketCollection.live_socket_count) : 'unavailable'}</span>
-        </div>
-        {socketDetail && socketAvailable === false ? <p className="text-sm text-red-300">{socketDetail}</p> : null}
-        {socketNotice ? <p className="text-sm text-amber-200">{socketNotice}</p> : null}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="bg-gray-900/50 p-3 rounded">
-            <h4 className="text-sm text-gray-300 mb-2">Socket protocol observations</h4>
-            {Object.entries(socketProtocols).map(([name, count]) => (
-              <div key={name} className="mb-2">
-                <div className="text-xs text-gray-300">{name}: {count}</div>
-                <div className="h-2 bg-gray-700 rounded"><div className="h-2 bg-sky-500 rounded" style={{ width: `${count / socketMaxProtocol * 100}%` }} /></div>
-              </div>
-            ))}
-            {Object.keys(socketProtocols).length === 0 ? <p className="text-sm text-gray-500">No stored socket samples.</p> : null}
-          </div>
-          <div className="bg-gray-900/50 p-3 rounded text-sm">
-            <h4 className="text-gray-300 mb-2">Top remote endpoints</h4>
-            {endpoints.map(item => <div key={item.endpoint} className="text-gray-200">{item.endpoint} · {item.count}</div>)}
-            {endpoints.length === 0 ? <p className="text-gray-500">No remote endpoints stored.</p> : null}
-          </div>
-        </div>
-        <div className="bg-gray-900/50 p-3 rounded">
-          <h4 className="text-sm text-gray-300 mb-2">Socket anomaly evidence</h4>
-          {socketFindings.slice(0, 12).map((item, index) => (
-            <div key={`${item.rule_id}-${item.summary}-${index}`} className="border-t border-gray-700 py-2 text-sm">
-              <div className="text-gray-100">{item.rule_id}: {item.summary}</div>
-              <div className="text-gray-400">{item.evidence}</div>
-              <div className="text-gray-500">{item.confidence_note}</div>
-            </div>
-          ))}
-          {socketFindings.length === 0 ? <p className="text-sm text-gray-500">No socket anomaly indicators reported.</p> : null}
-        </div>
-        <div className="overflow-x-auto">
-          <div className="mb-2">
-            <label htmlFor="socket-protocol" className="text-sm text-gray-400 mr-2">Socket protocol</label>
-            <select id="socket-protocol" className="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-sm" value={socketProtocol} onChange={event => setSocketProtocol(event.target.value)}>
-              <option value="all">All protocols</option><option value="tcp">tcp</option><option value="udp">udp</option>
-            </select>
-          </div>
-          <table className="w-full min-w-[700px] text-sm">
-            <thead className="text-left text-gray-400"><tr><th>Time</th><th>Local</th><th>Remote</th><th>Protocol</th><th>State</th><th>Process</th></tr></thead>
-            <tbody>
-              {visibleSocketRows.map(row => (
-                <tr key={row.id} className="border-t border-gray-700">
-                  <td className="py-2 text-gray-300 whitespace-nowrap">{new Date(row.timestamp).toLocaleString()}</td><td>{row.src_ip}:{row.src_port}</td>
-                  <td>{row.dst_ip ? `${row.dst_ip}:${row.dst_port ?? ''}` : 'none'}</td><td>{row.protocol}</td>
-                  <td>{row.status ?? 'unavailable'}</td><td>{row.process_name ?? (row.pid != null ? `pid ${row.pid}` : 'unavailable')}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {visibleSocketRows.length === 0 ? <p className="text-sm text-gray-500 mt-2">No socket rows available for this filter.</p> : null}
-        </div>
       </section>
     </div>
   )

@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from services.api.app.live_monitor import LIVE, validate_folder
+from services.api.app.live_monitor import LIVE, validate_folder, writer_is_guess
 from services.api.app.protection import MODES, PAUSED, PROTECTION
 
 router = APIRouter(tags=["live protection"])
@@ -146,7 +146,9 @@ class _ProcessTable:
             proc = item.get("process") or {}
             pid = proc.get("pid") if isinstance(proc, dict) else None
             if pid and int(item.get("risk") or 0) >= 50 and time.time() - float(item.get("at") or 0) < 3600:
-                writers.setdefault(int(pid), {"name": item.get("name"), "risk": item.get("risk")})
+                entry = {"name": item.get("name"), "risk": item.get("risk"), "guess": writer_is_guess(proc)}
+                if int(pid) not in writers or (writers[int(pid)]["guess"] and not entry["guess"]):
+                    writers[int(pid)] = entry
         cpus = psutil.cpu_count() or 1
         seen: set[tuple[int, float]] = set()
         rows: list[dict[str, object]] = []
@@ -178,7 +180,9 @@ class _ProcessTable:
             hit = sampler.flagged.get(pid)
             if hit:
                 flags.append({"level": "high", "reason": f"Ran a ransomware-style command: {hit['title']}"})
-            if pid in writers:
+            if pid in writers and writers[pid]["guess"]:
+                flags.append({"level": "medium", "reason": f"Was writing the most when {writers[pid]['name']} changed. This can be a coincidence"})
+            elif pid in writers:
                 flags.append({"level": "high", "reason": f"Wrote {writers[pid]['name']} (risk {writers[pid]['risk']}) in the last hour"})
             written = writes.get(pid, 0)
             if written > 50 * 1024 * 1024:
