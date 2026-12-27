@@ -283,5 +283,5 @@ def test_background_run_comes_back_after_a_crash_and_stops_on_request(tmp_path):
     finally:
         stopped = run("--stop")
     assert "OFF" in stopped.stdout
-    time.sleep(1.5)
+    assert not [p for p in psutil.process_iter(["cmdline"]) if {"--supervise", port} <= set(p.info["cmdline"] or []) and p.status() != "zombie"], "stop returns when all is closed"
     assert not servers()

@@ -79,7 +79,6 @@ def start_background(port: int, *, browser: bool) -> int:
         print("\n  Restarting protection with administrator rights...")
         if stop(port) != 0:
             return 1
-        time.sleep(2)  # the old supervisor needs a moment to see the stop request before launch() clears it
         current = None
     if current:
         print("\n  Protection is already running.")
@@ -113,6 +112,11 @@ def stop(port: int) -> int:
     for _ in range(40):
         time.sleep(0.5)
         if not running(port):
+            # The supervisor removes the request as its last step. Starting again before that would cancel the stop.
+            for _ in range(40):
+                if not stop_file().exists():
+                    break
+                time.sleep(0.5)
             print("\n  Protection is OFF. Double-click start.bat to turn it on again.")
             return 0
     stop_file().unlink(missing_ok=True)

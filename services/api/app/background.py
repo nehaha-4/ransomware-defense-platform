@@ -74,10 +74,12 @@ def supervise(port: int) -> None:
             log.write(f"\n--- started {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n")
             log.flush()
             started = time.time()
+            asked_to_stop = False
             child = subprocess.Popen([sys.executable, str(ROOT / "run.py"), "--no-browser", "--port", str(port)], cwd=str(ROOT), env=env,
                                      stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, creationflags=flags)
             while child.poll() is None:
                 if stop_file().exists():
+                    asked_to_stop = True
                     # The platform sees the same request and closes its files properly; force it only if it hangs.
                     try:
                         child.wait(timeout=12)
@@ -86,7 +88,7 @@ def supervise(port: int) -> None:
                         child.wait()
                     break
                 time.sleep(0.5)
-            if stop_file().exists():
+            if asked_to_stop or stop_file().exists():
                 stop_file().unlink(missing_ok=True)
                 log.write("stopped on request\n")
                 return
