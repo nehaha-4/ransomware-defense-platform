@@ -7,6 +7,7 @@ let vite
 let buildActivityDays
 let buildSeverityCounts
 let buildResponseCounts
+let buildProtectionCounts
 
 before(async () => {
   vite = await createServer({
@@ -18,6 +19,7 @@ before(async () => {
   buildActivityDays = dashboardModule.buildActivityDays
   buildSeverityCounts = dashboardModule.buildSeverityCounts
   buildResponseCounts = dashboardModule.buildResponseCounts
+  buildProtectionCounts = dashboardModule.buildProtectionCounts
 })
 
 after(async () => {
@@ -77,4 +79,9 @@ test('dashboard response chart keeps dry-run and blocked actions distinct', () =
     { status: 'Failed', count: 1 },
     { status: 'Blocked', count: 1 },
   ])
+})
+
+test('response status shows what Live Protection did with each file', () => {
+  const counts = Object.fromEntries(buildProtectionCounts({ quarantined: 5, held: 2, would_quarantine: 1, released: 27 }).map(row => [row.status, row.count]))
+  assert.deepEqual(counts, { Quarantined: 5, 'Held for review': 3, Monitoring: 0, 'Released (safe)': 27, Removed: 0 })
 })

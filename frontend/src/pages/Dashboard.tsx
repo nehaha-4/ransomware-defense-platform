@@ -24,6 +24,7 @@ import { buildDailySeverity, buildHourlyRisk, buildSignalFrequency } from '../li
 import { usePreferences } from '../lib/preferences'
 import PageGuide from '../components/PageGuide'
 import { ActionsCell, AllClear, formatTimestamp, isRecent, RiskCell, shortAction, shortProcess, SignalsCell, TimeCell } from '../components/TableBits'
+import { getLiveStatus } from '../lib/live'
 import { downloadReport, getActivity, type Activity } from '../lib/extras'
 
 const POLL_INTERVAL = 15000
@@ -132,6 +133,18 @@ export function buildResponseCounts(events: ResponseEvent[]): ResponseCount[] {
   return Object.entries(counts).map(([status, count]) => ({ status, count }))
 }
 
+/** What Live Protection really did with the files it flagged, in the order of the Live Protection page. */
+export function buildProtectionCounts(counts: Record<string, number>): ResponseCount[] {
+  const rows: Array<[string, string[]]> = [
+    ['Quarantined', ['quarantined']],
+    ['Held for review', ['held', 'would_quarantine']],
+    ['Monitoring', ['monitoring', 'logged']],
+    ['Released (safe)', ['released']],
+    ['Removed', ['deleted']],
+  ]
+  return rows.map(([status, states]) => ({ status, count: states.reduce((sum, state) => sum + (counts[state] ?? 0), 0) }))
+}
+
 const PLANE_LABELS: Record<string, string> = {
   filesystem: 'Filesystem',
   host: 'Host / Process',
@@ -160,6 +173,7 @@ export default function Dashboard(){
   const [activity, setActivity] = useState<Activity | null>(null)
   const [reportError, setReportError] = useState<string | null>(null)
   const [responseItems, setResponseItems] = useState<ResponseEvent[]>([])
+  const [protection, setProtection] = useState<Record<string, number> | null>(null)
   const [responseAvailable, setResponseAvailable] = useState(false)
   const [packetCaptureStatus, setPacketCaptureStatus] = useState<PacketCaptureStatus | null>(null)
   const [fileItems, setFileItems] = useState<Awaited<ReturnType<typeof getFileEvents>>['items']>([])
@@ -210,6 +224,7 @@ export default function Dashboard(){
         getResponseEvents().then(responses => {
           if (mounted && responses.available) { setResponseAvailable(true); setResponseItems(responses.items); snapshot.responses = responses.items }
         }),
+        getLiveStatus().then(status => { if (mounted) setProtection(status.protection.counts) }).catch(() => undefined),
         getFileEvents().then(files => {
           if (mounted && files.available) { setFileCount(files.items.length); setFileItems(files.items); snapshot.files = files.items }
         }),
@@ -253,7 +268,7 @@ export default function Dashboard(){
   const dailyActivity = useMemo(() => dailySeverity.map(day => activity?.days.find(d => d.day === day.key)?.files ?? 0), [dailySeverity, activity])
   const signalFrequency = useMemo(() => buildSignalFrequency(riskItems), [riskItems])
   const severityCounts = useMemo(() => buildSeverityCounts(riskItems), [riskItems])
-  const responseCounts = useMemo(() => buildResponseCounts(responseItems), [responseItems])
+  const responseCounts = useMemo(() => protection ? buildProtectionCounts(protection) : buildResponseCounts(responseItems), [protection, responseItems])
   const sourceCounts = [
     { label: 'Filesystem', count: fileItems.length },
     { label: 'Host / process', count: hostItems.length },
@@ -392,15 +407,15 @@ export default function Dashboard(){
           footnote="These are sample sizes, not total system activity counts.">
           <HorizontalBars data={sourceCounts} colors={[SERIES[0], SERIES[1], SERIES[2]]} emptyText="No filesystem, host, or network telemetry is available." />
         </ChartCard>
-        <ChartCard className="xl:col-span-2" title="Response status" subtitle="Latest persisted response decisions"
-          footnote="A dry-run is not a successful host action.">
-          {responseAvailable ? (
+        <ChartCard className="xl:col-span-2" title="Response status" subtitle={protection ? 'What Live Protection did with the files it flagged' : 'Latest persisted response decisions'}
+          footnote={protection ? 'Every file is counted once, by its current state on the Live Protection page.' : 'A dry-run is not a successful host action.'}>
+          {protection || responseAvailable ? (
             <HorizontalBars
               data={responseCounts.map(({ status, count }) => ({ label: status, count }))}
-              colors={responseCounts.map(({ status }) => status === 'Succeeded' ? '#0aac23'
-                : status === 'Failed' || status === 'Blocked' ? SEVERITY_COLOR.critical
-                  : status === 'Pending approval' ? SEVERITY_COLOR.medium
-                    : status === 'Dry-run' ? SERIES[0] : '#6b7280')}
+              colors={responseCounts.map(({ status }) => status === 'Succeeded' || status === 'Released (safe)' ? '#0aac23'
+                : status === 'Failed' || status === 'Blocked' || status === 'Quarantined' ? SEVERITY_COLOR.critical
+                  : status === 'Pending approval' || status === 'Held for review' ? SEVERITY_COLOR.medium
+                    : status === 'Dry-run' || status === 'Monitoring' ? SERIES[0] : '#6b7280')}
               emptyText="No response decisions are recorded."
             />
           ) : loading ? <Skeleton /> : <div className="chart-empty">Response history is unavailable or has no records yet.</div>}
