@@ -16,7 +16,8 @@ const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const
 const HOUR = 3_600_000
 
 export function buildAlertTimeline(alerts: OperatorAlert[], now = Date.now(), hours = 12) {
-  const end = Math.floor(now / HOUR) * HOUR
+  // Whole hours on the clock of this PC (India is 5½ hours ahead of UTC, so rounding UTC would be half an hour off).
+  const end = new Date(now).setMinutes(0, 0, 0)
   const buckets = Array.from({ length: hours }, (_, index) => {
     const start = end - (hours - 1 - index) * HOUR
     return { start, label: `${String(new Date(start).getHours()).padStart(2, '0')}:00`, critical: 0, high: 0, medium: 0, low: 0, info: 0 }
@@ -27,6 +28,25 @@ export function buildAlertTimeline(alerts: OperatorAlert[], now = Date.now(), ho
     buckets[Math.floor((ts - buckets[0].start) / HOUR)][alert.severity] += 1
   }
   return buckets
+}
+
+export function formatDuration(ms: number): string {
+  const minutes = Math.round(ms / 60_000)
+  if (minutes < 1) return 'under 1 min'
+  if (minutes < 60) return `${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`
+  const days = Math.floor(hours / 24)
+  return hours % 24 ? `${days} d ${hours % 24} h` : `${days} d`
+}
+
+/** Mean time between an alert and its acknowledgement, for alerts raised in the last 7 days. */
+export function meanAcknowledgeMs(alerts: OperatorAlert[], now = Date.now()): number | null {
+  const times = alerts
+    .filter(alert => alert.acknowledged && alert.acknowledgedAt && now - Date.parse(alert.createdAt) < 7 * 24 * HOUR)
+    .map(alert => Math.max(0, Date.parse(alert.acknowledgedAt!) - Date.parse(alert.createdAt)))
+    .filter(Number.isFinite)
+  return times.length ? times.reduce((sum, value) => sum + value, 0) / times.length : null
 }
 
 function csvEscape(value: unknown): string {
@@ -60,13 +80,10 @@ export default function Alerts() {
     && (!query || `${alert.title} ${alert.message} ${alert.hostId ?? ''}`.toLowerCase().includes(query.toLowerCase()))
   ), [alerts, severity, state, query])
 
-  const timeline = useMemo(() => buildAlertTimeline(alerts), [alerts])
+  const timeline = useMemo(() => buildAlertTimeline(alerts), [alerts, lastCheck])
   const last24h = alerts.filter(alert => Date.now() - Date.parse(alert.createdAt) < 24 * HOUR)
   const criticalOpen = alerts.filter(alert => alert.severity === 'critical' && !alert.acknowledged).length
-  const acked = alerts.filter(alert => alert.acknowledged && alert.acknowledgedAt)
-  const meanAckMinutes = acked.length
-    ? Math.round(acked.reduce((sum, alert) => sum + (Date.parse(alert.acknowledgedAt!) - Date.parse(alert.createdAt)), 0) / acked.length / 60000)
-    : null
+  const meanAck = meanAcknowledgeMs(alerts)
 
   return (
     <div>
@@ -85,7 +102,7 @@ export default function Alerts() {
         <StatusCard title="Open alerts" accent={unreadCount ? SEVERITY_COLOR.high : undefined}>{unreadCount}</StatusCard>
         <StatusCard title="Open critical" accent={criticalOpen ? SEVERITY_COLOR.critical : undefined}>{criticalOpen}</StatusCard>
         <StatusCard title="Alerts · last 24h">{last24h.length}</StatusCard>
-        <StatusCard title="Mean time to acknowledge" hint="Across acknowledged alerts">{meanAckMinutes == null ? '—' : `${meanAckMinutes} min`}</StatusCard>
+        <StatusCard title="Mean time to acknowledge" hint="Alerts from the last 7 days">{meanAck == null ? '—' : formatDuration(meanAck)}</StatusCard>
       </div>
 
       <div className="mt-4">
@@ -106,7 +123,7 @@ export default function Alerts() {
                 </BarChart>
               </ResponsiveContainer>
             </div>
-          ) : <ChartEmpty>No alerts in the last 12 hours.</ChartEmpty>}
+          ) : <ChartEmpty>No alerts in the last 12 hours.{alerts.length ? ` The latest one was on ${new Date(alerts[0].createdAt).toLocaleString()}.` : ''}</ChartEmpty>}
         </ChartCard>
       </div>
 

@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react'
 import { isDemoMode } from '../lib/preferences'
-import { formatTimestamp, isRecent } from '../components/TableBits'
+import { formatTimestamp, isRecent, TimeCell } from '../components/TableBits'
 import { useSearchParams } from 'react-router-dom'
 import { DEMO_AUDIT } from '../data/demo'
 import { containThreatCase, getResponseEvents, getThreatCase, getThreatCases } from '../api'
@@ -254,9 +254,9 @@ export default function ResponsePrevention({
         <div className="text-sm text-gray-400">Recent response decisions ({displayItems.length})</div>
         <div className="mt-2 text-gray-300">
           <table className="w-full text-sm">
-            <thead className="text-gray-400 text-left"><tr><th>Time</th><th>Risk</th><th>Recommendation</th><th>Policy</th><th>Safeguards</th><th>Execution</th><th>Explanation</th><th>Signals</th></tr></thead>
+            <thead className="text-gray-400 text-left"><tr><th className="pr-3">Time</th><th className="pr-3">Risk</th><th className="pr-3">Recommendation</th><th className="pr-3">Policy</th><th className="pr-3">Safeguards</th><th className="pr-3">Execution</th><th className="pr-3">Explanation</th><th className="pr-3">Signals</th></tr></thead>
             <tbody>
-              {displayItems.map(event=> (<tr key={event.id} className="border-t border-gray-700"><td className="py-2 text-gray-300">{event.timestamp ?? 'n/a'}</td><td className="py-2"><Badge severity={severityFor(event.risk)}>{event.risk}</Badge></td><td className="py-2 text-gray-200">{event.recommendation}</td><td className="py-2 text-gray-300">{event.policy_result}</td><td className="py-2 text-gray-300">{event.safeguard_result}</td><td className="py-2 text-gray-300">{event.execution_status}</td><td className="py-2 text-gray-300">{event.explanation}</td><td className="py-2 text-gray-300"><details><summary className="cursor-pointer text-yellow-300">Why?</summary><div className="mt-2 min-w-64 space-y-1">{event.contributing_signals.length > 0 ? <div>{event.contributing_signals.join(', ')}</div> : null}{event.signal_details.length > 0 ? event.signal_details.map(signal=><div key={`${event.id}-${signal.signal}`}><span className="text-gray-200">{signal.signal}</span> <span className="text-gray-500">({signal.source}, weight {signal.weight})</span><div className="text-gray-400">{signal.evidence}</div></div>) : <div className="text-gray-500">No signal details were stored.</div>}</div></details></td></tr>))}
+              {displayItems.map(event=> (<tr key={event.id} className="border-t border-gray-700"><td className="py-2 pr-3"><TimeCell ts={event.timestamp} /></td><td className="py-2 pr-3"><Badge severity={severityFor(event.risk)}>{event.risk}</Badge></td><td className="py-2 pr-3 text-gray-200">{event.recommendation}</td><td className="py-2 pr-3 text-gray-300">{event.policy_result}</td><td className="py-2 pr-3 text-gray-300">{event.safeguard_result}</td><td className="py-2 pr-3 text-gray-300">{event.execution_status}</td><td className="py-2 pr-3 text-gray-300">{event.explanation}</td><td className="py-2 pr-3 text-gray-300"><details><summary className="cursor-pointer text-yellow-300">Why?</summary><div className="mt-2 min-w-64 space-y-1">{event.contributing_signals.length > 0 ? <div>{event.contributing_signals.join(', ')}</div> : null}{event.signal_details.length > 0 ? event.signal_details.map(signal=><div key={`${event.id}-${signal.signal}`}><span className="text-gray-200">{signal.signal}</span> <span className="text-gray-500">({signal.source}, weight {signal.weight})</span><div className="text-gray-400">{signal.evidence}</div></div>) : <div className="text-gray-500">No signal details were stored.</div>}</div></details></td></tr>))}
             </tbody>
           </table>
         </div>

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.8.3 (2026-12-27)
+
+### Fixed
+- **Alert Center missed threats** that happened while the page was closed. They are now added from the saved detections of the last 24 hours, with the time they happened, so the list, the counters and the graph agree. Hours in the graphs follow this PC's clock. Time to acknowledge covers the last 7 days and is shown in minutes, hours or days.
+- **Healthy PDFs were quarantined.** PDFs whose pages are stored as text (ASCII85, used by ReportLab and others) or without a checksum were read as scrambled.
+- **The platform flagged its own program code** because it quotes ransom-note wording, and its files could be quarantined, after which it could not start. Program code no longer counts as a ransom note, and the platform refuses to move its own code.
+- **A guessed program is no longer named as the one to stop.** The advice says that it is not known for sure, and "Stop Suspicious Activity" does not close a program that was only a guess. OneDrive's sync service is never blamed.
+- **Statement analyser:** recognises 19 kinds of attacker statement, explains why, and suggests a reply that fits. Example statements can be tried with one click.
+- The threat window shrinks to a small button after 12 seconds, only shows cases of the last 30 minutes, and Dismiss no longer brings up the next older case.
+- Dashboard threat table, Live Protection cards, Audit Logs, File Entropy and Response tables: no more overlapping text; times are shown in local time.
+- Help text of Network Monitoring and Alert Center describes only what the platform does.
+
 ## 2.8.2 (2026-12-26)
 
 ### Changed

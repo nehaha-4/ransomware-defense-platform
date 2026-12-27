@@ -14,7 +14,7 @@ export const GUIDES: Record<string, Guide> = {
   },
   alerts: {
     what: 'Every alert raised by the detectors, newest first, with its severity and whether someone has acknowledged it.',
-    how: ['Makes sure no warning is missed, even if it appeared while you were away.', 'Acknowledging an alert records who looked at it, for the audit trail.'],
+    how: ['Makes sure no warning is missed, even if it appeared while you were away.', 'Acknowledging an alert marks it as handled, and the page shows how quickly alerts are answered.'],
   },
   scanner: {
     what: 'Checks any file you choose (or the watch folder) for ransomware signs: encrypted content, ransomware extensions, ransom notes and file-type mismatches.',
@@ -31,8 +31,8 @@ export const GUIDES: Record<string, Guide> = {
     how: ['Encrypted data is close to 8.0. A document that jumps from 4.5 to 7.9 has almost certainly been encrypted.', 'Normal compressed files (zip, jpg, mp4) are high too, so the platform looks at the change and the file type, not just the number.'],
   },
   network: {
-    what: 'Network monitoring and live packet capture: connections, DNS, traffic volume and packet-level findings such as Tor, SMB spreading or large uploads.',
-    how: ['Most ransomware contacts its operators or copies data out before encrypting. Spotting that traffic gives an early warning.', 'SMB scanning shows an attempt to spread to other computers on the network.'],
+    what: 'Network monitoring and live packet capture: which program is connected to which address, how many connections there are, and the traffic volume.',
+    how: ['Much ransomware contacts its operators or copies data out before encrypting, so unusual traffic can be an early warning.', 'It points out sudden bursts of connections, repeated connections to one address, unusual ports, a very high packet rate and one computer trying many ports.'],
     tip: 'Packet capture on Windows needs Npcap (free, from npcap.com) and start.bat run as administrator.',
   },
   response: {

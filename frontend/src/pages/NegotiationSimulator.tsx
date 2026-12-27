@@ -8,6 +8,7 @@ import {
 } from '../api'
 import {
   OFFLINE_SCENARIO, coachTip, hoursLeft, liveScore, markDefenderActive, offlineTick, scoreBreakdown, suggestMoves,
+  SAMPLE_STATEMENTS,
 } from '../lib/offlineNegotiation'
 import { PERSONAS, freshScenario, type Persona } from '../lib/negotiation/scenarios'
 import { isDemoMode } from '../lib/preferences'
@@ -72,6 +73,7 @@ export default function NegotiationSimulator() {
   const [session, setSession] = useState<NegotiationSession | null>(null)
   const [draft, setDraft] = useState('')
   const [statement, setStatement] = useState('')
+  const [analysedText, setAnalysedText] = useState('')
   const [analysis, setAnalysis] = useState<StatementAnalysis | null>(null)
   const [replyStatus, setReplyStatus] = useState<string | null>(null)
   const [analysisStatus, setAnalysisStatus] = useState<string | null>(null)
@@ -233,6 +235,8 @@ export default function NegotiationSimulator() {
     setAnalysisStatus('Analysing...')
     try {
       setAnalysis(await analyzeAttackerStatement(value, session?.engine === 'ai' ? session.session_id : undefined))
+      setAnalysedText(value)
+      window.setTimeout(() => document.getElementById('analysis-result')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50)
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -470,14 +474,25 @@ export default function NegotiationSimulator() {
             ) : null}
             <div className="card p-4 text-sm space-y-2">
               <div className="text-xs uppercase tracking-wider text-slate-400">Statement analyser</div>
-              <textarea className="input w-full min-h-20 text-xs" aria-label="Attacker statement to analyse" placeholder="Paste or type any attacker statement, e.g. 'Pay $50,000 within 48 hours or your data will be released.'" value={statement} onChange={event => setStatement(event.target.value)} />
+              <p className="text-xs text-slate-400">Type or paste what the attacker says, or try an example. You get the tactic behind it, what to do, and a reply you can use.</p>
+              <div className="flex flex-wrap gap-1.5">
+                {SAMPLE_STATEMENTS.map(item => (
+                  <button key={item.label} type="button" title={item.text} className="rounded-full border border-slate-600 bg-slate-800/70 px-2.5 py-1 text-xs text-slate-200 hover:border-sky-400 hover:text-white disabled:opacity-40" disabled={analysisStatus !== null} onClick={() => void analyze(item.text)}>{item.label}</button>
+                ))}
+                {lastAttacker ? <button type="button" className="rounded-full border border-sky-600/60 bg-sky-500/10 px-2.5 py-1 text-xs text-sky-200 hover:border-sky-400 disabled:opacity-40" disabled={analysisStatus !== null} onClick={() => void analyze(lastAttacker.content)}>Attacker's last message</button> : null}
+              </div>
+              <textarea className="input w-full min-h-20 text-xs" aria-label="Attacker statement to analyse" placeholder="For example: Pay $50,000 within 48 hours or your data will be released." value={statement} onChange={event => setStatement(event.target.value)} />
               <button className="btn" disabled={analysisStatus !== null || !statement.trim()} onClick={() => void analyze()}>{analysisStatus ?? 'Analyse statement'}</button>
+              {analysis && statement.trim() !== analysedText ? <p className="text-xs text-amber-300">The text has changed. Press "Analyse statement" again for a new result.</p> : null}
               {analysis ? (
-                <div className="space-y-1.5 text-xs">
+                <div id="analysis-result" className={`space-y-2 text-xs ${statement.trim() !== analysedText ? 'opacity-50' : ''}`} aria-live="polite">
                   <div className="flex gap-2 items-center"><Badge severity={analysis.severity}>{analysis.severity}</Badge><span className="text-slate-300">Pressure: {analysis.negotiation_pressure}</span></div>
                   <div><span className="text-slate-400">Tactic:</span> {analysis.attacker_tactic}</div>
-                  <div><span className="text-slate-400">Action:</span> {analysis.recommended_defensive_action}</div>
-                  <div className="rounded bg-slate-900/70 p-2">{analysis.recommended_response}</div>
+                  <div><span className="text-slate-400">Type of threat:</span> {analysis.threat_type}</div>
+                  <div><span className="text-slate-400">Why:</span> {analysis.explanation}</div>
+                  <div><span className="text-slate-400">What to do:</span> {analysis.recommended_defensive_action}</div>
+                  <div className="rounded bg-slate-900/70 p-2"><div className="text-slate-400 mb-0.5">Suggested reply</div>{analysis.recommended_response}</div>
+                  <div><span className="text-slate-400">Do not reveal:</span> {analysis.avoid_revealing.join(', ')}</div>
                   {active ? <button className="text-sky-300 underline" onClick={() => setDraft(analysis.recommended_response)}>Use as my reply</button> : null}
                 </div>
               ) : null}

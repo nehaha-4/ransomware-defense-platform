@@ -50,7 +50,7 @@ function ThreatCard({ threat, busy, onAct }: { threat: ThreatEntry; busy: boolea
   const proc = threat.process
   return (
     <article className={`card p-4 border ${threat.state === 'held' ? 'border-amber-500/50' : threat.state === 'quarantined' ? 'border-rose-500/40' : 'border-transparent'}`} data-testid="threat-card">
-      <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
+      <div className="flex flex-col gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <Badge severity={threat.severity}>{threat.risk}/100</Badge>

@@ -51,6 +51,8 @@ export type WatchReport = {
 export const HIGH_ENTROPY = 7.5
 const MARKERS = ['locked', 'encrypt', 'crypt', 'wncry', 'wcry', 'wnry', 'wannacry', 'lockbit', 'ryuk', 'ryk', 'conti', 'akira', 'locky', 'cerber', 'zepto', 'ransom', 'pay2key', 'djvu', 'stop', 'enc']
 const NOTE_NAME = /(how[_ -]?to[_ -]?(decrypt|restore|recover)|readme[_ -]?(decrypt|for[_ -]?decrypt|restore)|decrypt[_ -]?(instructions|files|me)|restore[_ -]?(my[_ -]?)?files|_readme|!+readme!*|recovery[_ -]?instructions)/i
+/** Program code: security tools quote ransom-note wording, ransom notes are never code. */
+const CODE = new Set(['.py', '.js', '.mjs', '.ts', '.tsx', '.jsx', '.css', '.java', '.c', '.cpp'])
 const NOTE_WORDS = ['bitcoin', 'btc wallet', 'monero', 'decrypt your files', 'your files have been encrypted', 'private key', 'tor browser', '.onion', 'pay the ransom', 'decryption tool']
 const COMPRESSED = new Set(['.zip', '.7z', '.rar', '.gz', '.bz2', '.xz', '.tgz', '.jpg', '.jpeg', '.png', '.gif', '.webp', '.mp3', '.mp4', '.m4a', '.mkv', '.avi', '.mov', '.docx', '.xlsx', '.pptx', '.odt', '.ods', '.pdf', '.jar', '.apk', '.exe', '.dll', '.msi', '.iso', '.woff', '.woff2', '.pyc'])
 const TEXT = new Set(['.txt', '.csv', '.md', '.json', '.xml', '.html', '.htm', '.log', '.py', '.js', '.ts', '.css', '.ini', '.yaml', '.yml', '.sql', '.java', '.c', '.cpp', '.rtf'])
@@ -124,7 +126,8 @@ export function analyzeInBrowser(name: string, bytes: Uint8Array): ScanResult {
   if (TEXT.has(ext) || ext === '' || ext === '.hta' || NOTE_NAME.test(stem)) {
     const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes.subarray(0, 65536)).toLowerCase()
     const found = NOTE_WORDS.filter(word => text.includes(word))
-    if (found.length >= 2) indicators.push({ id: 'ransom_note_text', title: 'Ransom-note wording', evidence: `Contains: ${found.slice(0, 5).join(', ')}`, points: 40 })
+    if (found.length >= 2 && CODE.has(ext)) indicators.push({ id: 'ransom_topic', title: 'Text about ransomware', evidence: `Mentions ${found.slice(0, 5).join(', ')} in program code, not in a note to the reader`, points: 5 })
+    else if (found.length >= 2) indicators.push({ id: 'ransom_note_text', title: 'Ransom-note wording', evidence: `Contains: ${found.slice(0, 5).join(', ')}`, points: 40 })
   }
   const risk = Math.min(100, indicators.reduce((sum, item) => sum + item.points, 0))
   const severity = severityFor(risk)

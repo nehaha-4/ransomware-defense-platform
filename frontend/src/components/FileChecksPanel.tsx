@@ -107,11 +107,11 @@ export default function FileChecksPanel() {
       <div className="max-h-[460px] overflow-auto rounded-lg border border-gray-700">
         <table className="w-full min-w-[860px] table-fixed text-sm">
           <colgroup>
-            <col className="w-[104px]" />
+            <col className="w-[164px]" />
             <col />
             <col className="w-[116px]" />
-            <col className="w-[84px]" />
-            <col className="w-[30%]" />
+            <col className="w-[118px]" />
+            <col className="w-[27%]" />
             <col className="w-[132px]" />
           </colgroup>
           <thead className="text-gray-400 text-left text-xs uppercase tracking-wider sticky top-0 bg-gray-900 z-10">

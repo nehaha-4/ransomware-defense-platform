@@ -152,7 +152,7 @@ export default function ThreatResponseCenter({
           <div>Threat: <span className="text-gray-300">{item.threat_classification}</span></div>
           <div>Host: <span className="text-gray-300">{item.host_id}</span></div>
           <div>Risk index: <span className="text-gray-300">{item.risk_score}</span> · confidence {item.confidence}</div>
-          <div>Detected: <span className="text-gray-300">{item.detected_at ?? 'not recorded'}</span></div>
+          <div>Detected: <span className="text-gray-300">{item.detected_at ? new Date(item.detected_at).toLocaleString() : 'not recorded'}</span></div>
           <div className="col-span-2">Signals: <span className="text-gray-300">{item.signals.length > 0 ? item.signals.join(', ') : 'none stored'}</span></div>
           <div>Entropy peak: <span className="text-gray-300">{item.entropy_peak ?? 'not observed'}</span></div>
           <div>Suspected exfiltration: <span className="text-gray-300">{item.suspected_exfiltration}</span></div>

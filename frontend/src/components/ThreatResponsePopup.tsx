@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { acknowledgeThreatAlert, getThreatCases, restoreThreatFile, threatCaseStream } from '../api'
 import type { ThreatResponseCase } from '../types'
 import { isDemoMode } from '../lib/preferences'
+import { isRecent } from './TableBits'
 import ThreatResponseCenter from './ThreatResponseCenter'
 
 const DISMISS_KEY = 'rdp-dismissed-threat-cases'
+/** The window shrinks to a small button after this time, so it does not keep covering the page. */
+const SHRINK_MS = 12_000
 export const HIGH_RISK_THRESHOLD = 80
 
 export function crossesHighRiskThreshold(previousRisk: number | undefined, nextRisk: number): boolean {
@@ -22,14 +25,18 @@ function readDismissed(): Set<string> {
   }
 }
 
-function rememberDismissed(id: string) {
-  const dismissed = readDismissed()
-  dismissed.add(id)
-  window.localStorage.setItem(DISMISS_KEY, JSON.stringify([...dismissed]))
+function rememberDismissed(ids: string[]) {
+  const all = [...new Set([...readDismissed(), ...ids])].slice(-500)
+  try { window.localStorage.setItem(DISMISS_KEY, JSON.stringify(all)) } catch { /* storage unavailable */ }
+}
+
+/** Only a current case may pop up; older ones stay on the Response & Prevention page. */
+function isCurrent(item: ThreatResponseCase): boolean {
+  return isRecent(item.detected_at || item.updated_at)
 }
 
 function newestVisible(items: ThreatResponseCase[], dismissed: Set<string>): ThreatResponseCase | null {
-  return items.find((item) => item.popup_eligible && !dismissed.has(item.incident_id)) ?? null
+  return items.find((item) => item.popup_eligible && isCurrent(item) && !dismissed.has(item.incident_id)) ?? null
 }
 
 export default function ThreatResponsePopup({ operatorToken }: { operatorToken: string }) {
@@ -37,18 +44,21 @@ export default function ThreatResponsePopup({ operatorToken }: { operatorToken: 
   const navigate = useNavigate()
   const location = useLocation()
   const [expanded, setExpanded] = useState(false)
+  const [small, setSmall] = useState(false)
+  const dismissedRef = useRef(readDismissed())
+  const knownRef = useRef(new Map<string, ThreatResponseCase>())
 
   useEffect(() => {
     let mounted = true
     let primed = false
     let requestInFlight = false
     let source: EventSource | null = null
-    const dismissed = readDismissed()
+    const dismissed = dismissedRef.current
     const seenIds = new Set<string>()
     const routedIds = new Set<string>()
-    const latestById = new Map<string, ThreatResponseCase>()
+    const latestById = knownRef.current
     const apply = (item: ThreatResponseCase, allowNavigation: boolean) => {
-      if (!mounted || !item.popup_eligible || dismissed.has(item.incident_id)) return
+      if (!mounted || !item.popup_eligible || !isCurrent(item) || dismissed.has(item.incident_id)) return
       const previous = latestById.get(item.incident_id)
       const previousTime = Date.parse(previous?.updated_at || previous?.detected_at || '')
       const nextTime = Date.parse(item.updated_at || item.detected_at || '')
@@ -116,13 +126,33 @@ export default function ThreatResponsePopup({ operatorToken }: { operatorToken: 
     }
   }, [navigate])
 
+  const currentId = current?.incident_id
+  useEffect(() => {
+    setSmall(false)
+    if (!currentId) return
+    const timer = window.setTimeout(() => setSmall(true), SHRINK_MS)
+    return () => window.clearTimeout(timer)
+  }, [currentId])
+
   // The Response & Prevention page already shows the full case, so the floating copy would only duplicate it.
   if (!current || location.pathname.startsWith('/response')) return null
 
   const dismiss = () => {
-    rememberDismissed(current.incident_id)
+    // Dismissing also covers the other cases known so far, otherwise the next older one would pop up at once.
+    const ids = [...new Set([current.incident_id, ...knownRef.current.keys()])]
+    ids.forEach(id => dismissedRef.current.add(id))
+    rememberDismissed(ids)
     setCurrent(null)
     setExpanded(false)
+  }
+
+  if (!expanded && small) {
+    return (
+      <button type="button" onClick={() => setSmall(false)} aria-label="Show the threat response case"
+        className={`fixed bottom-4 right-4 z-40 rounded-full border px-4 py-2 text-xs font-semibold shadow-xl bg-slate-950/95 ${current.risk_score >= 80 ? 'border-red-500/70 text-red-200' : 'border-amber-500/60 text-amber-200'}`}>
+        Threat case · risk {current.risk_score}/100
+      </button>
+    )
   }
 
   if (!expanded) {
@@ -147,10 +177,10 @@ export default function ThreatResponsePopup({ operatorToken }: { operatorToken: 
               ))}
             </div>
           ) : null}
-          <div className="flex flex-wrap gap-2 pt-1">
-            <Link className="btn btn-primary" to={`/response?case=${encodeURIComponent(current.incident_id)}`}>Open Response &amp; Prevention</Link>
-            <button className="btn" onClick={() => setExpanded(true)}>Show details</button>
-            <button className="btn" onClick={dismiss}>Dismiss</button>
+          <div className="flex gap-2 pt-1 text-xs">
+            <Link className="btn btn-primary whitespace-nowrap !px-3" to={`/response?case=${encodeURIComponent(current.incident_id)}`}>Open Response &amp; Prevention</Link>
+            <button className="btn whitespace-nowrap !px-3" onClick={() => setExpanded(true)}>Details</button>
+            <button className="btn !px-3" onClick={dismiss}>Dismiss</button>
           </div>
         </div>
       </div>

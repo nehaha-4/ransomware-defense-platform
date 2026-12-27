@@ -254,7 +254,7 @@ def test_always_on_is_for_administrators_and_reports_its_state(live):  # noqa: F
     assert set(state) == {"background", "windows", "autostart", "controlled_folder_access"}
     assert client.put("/api/protection/always-on", json={"autostart": True}, headers=user).status_code == 403
     health = client.get("/health").json()
-    assert health["version"] == "2.8.2" and health["background"] is False
+    assert health["version"] == "2.8.3" and health["background"] is False
 
 
 @pytest.mark.skipif(os.name == "nt", reason="uses its own port and process signals")

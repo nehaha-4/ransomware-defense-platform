@@ -23,7 +23,7 @@ import { SERIES, SEVERITY_COLOR } from '../components/charts/theme'
 import { buildDailySeverity, buildHourlyRisk, buildSignalFrequency } from '../lib/metrics'
 import { usePreferences } from '../lib/preferences'
 import PageGuide from '../components/PageGuide'
-import { AllClear, formatTimestamp, isRecent, shortAction, shortProcess } from '../components/TableBits'
+import { ActionsCell, AllClear, formatTimestamp, isRecent, RiskCell, shortAction, shortProcess, SignalsCell, TimeCell } from '../components/TableBits'
 import { downloadReport, getActivity, type Activity } from '../lib/extras'
 
 const POLL_INTERVAL = 15000
@@ -469,7 +469,7 @@ export default function Dashboard(){
           <div className="text-sm text-gray-400">Dependencies</div>
           {deps ? (
             <div className="mt-2 text-sm space-y-0.5">
-              <div>PostgreSQL: <span className={['reachable', 'not_required'].includes(deps.database.status) ? 'text-emerald-300' : 'text-red-300'}>{deps.database.status.replace('_', ' ')}</span></div>
+              <div>Database: <span className={['reachable', 'not_required'].includes(deps.database.status) ? 'text-emerald-300' : 'text-red-300'}>{deps.database.status.replace('_', ' ')}</span></div>
               <div>Redis: <span className={['reachable', 'not_required'].includes(deps.redis.status) ? 'text-emerald-300' : 'text-red-300'}>{deps.redis.status.replace('_', ' ')}</span></div>
               <div className="text-xs text-gray-500">Detection worker liveness is not reported by the API.</div>
             </div>
@@ -480,25 +480,26 @@ export default function Dashboard(){
       {/* Latest threats */}
       <div className="mt-6 bg-gray-800 p-4 rounded">
         <div className="flex items-center justify-between">
-          <div className="text-sm text-gray-400">Latest Threats (newest persisted RiskScores)</div>
+          <div className="text-sm text-gray-400">Latest Threats (newest high and critical events)</div>
           <div className="text-sm text-gray-400">Source: <span className="text-yellow-300">{demoMode ? 'DEMO' : riskAvailable ? 'LIVE' : 'No records yet'}</span></div>
         </div>
         {riskItems.length > 0 ? (
-          <table className="w-full text-sm mt-3">
+          <table className="w-full table-fixed text-sm mt-3">
+            <colgroup><col className="w-[15%]" /><col className="w-[12%]" /><col className="w-[13%]" /><col className="w-[23%]" /><col /><col className="w-[12%]" /></colgroup>
             <thead className="text-gray-400 text-left">
-              <tr><th className="pb-2">Time</th><th className="pb-2">Risk</th><th className="pb-2">Severity</th><th className="pb-2">Main Contributing Signals</th><th className="pb-2">Recommended Action</th><th className="pb-2"></th></tr>
+              <tr><th className="pb-2 pr-3">Time</th><th className="pb-2 pr-3">Risk</th><th className="pb-2 pr-3">Severity</th><th className="pb-2 pr-3">Main signals</th><th className="pb-2 pr-3">Recommended action</th><th className="pb-2"></th></tr>
             </thead>
             <tbody>
               {riskItems.filter(event => event.risk >= 50).slice(0, 8).map(event => {
                 const sev = severityFor(event.risk)
                 return (
                   <tr key={event.id} className="border-t border-gray-700 align-top">
-                    <td className="py-2 text-gray-300 whitespace-nowrap">{event.timestamp ? new Date(event.timestamp).toLocaleString() : 'n/a'}</td>
-                    <td className="py-2 text-gray-200 font-semibold">{event.risk}</td>
-                    <td className="py-2"><Badge severity={sev}>{sev.toUpperCase()}</Badge></td>
-                    <td className="py-2 text-gray-300 max-w-md">{event.contributing_signals.join(', ') || 'none recorded'}</td>
-                    <td className="py-2 text-gray-200 max-w-md">{event.recommended_actions.join(', ') || 'none recorded'}</td>
-                    <td className="py-2"><Link className="text-yellow-300" to={`/detection/${event.id}`}>Investigate</Link></td>
+                    <td className="py-2.5 pr-3"><TimeCell ts={event.timestamp} /></td>
+                    <td className="py-2.5 pr-3"><RiskCell risk={event.risk} /></td>
+                    <td className="py-2.5 pr-3"><Badge severity={sev}>{sev.toUpperCase()}</Badge></td>
+                    <td className="py-2.5 pr-3"><SignalsCell signals={event.contributing_signals} /></td>
+                    <td className="py-2.5 pr-3"><ActionsCell actions={event.recommended_actions} /></td>
+                    <td className="py-2.5 text-right"><Link className="text-yellow-300 hover:underline" to={`/detection/${event.id}`}>Investigate</Link></td>
                   </tr>
                 )
               })}
@@ -507,7 +508,7 @@ export default function Dashboard(){
         ) : (
           <div className="mt-3 text-sm text-gray-400">
             No persisted risk events yet. Threats appear here automatically as the live detection
-            worker persists RiskScores to PostgreSQL.
+            worker persists RiskScores to the database.
           </div>
         )}
       </div>

@@ -40,6 +40,16 @@ export function shortAction(action: string): string {
   return head.length > 60 ? `${head.slice(0, 57)}…` : head
 }
 
+/** First recommended step + "+N more"; the full list is in the tooltip. */
+export function ActionsCell({ actions }: { actions: string[] }) {
+  return (
+    <div className="text-gray-200" title={actions.map((step, index) => `${index + 1}. ${step}`).join('\n')}>
+      <div className="line-clamp-2 break-words">{actions.length ? shortAction(actions[0]) : 'none recorded'}</div>
+      {actions.length > 1 ? <div className="text-xs text-gray-500 mt-0.5">+{actions.length - 1} more</div> : null}
+    </div>
+  )
+}
+
 /** snake_case machine words -> readable words. */
 export function humanize(value: string): string {
   return value.replace(/_/g, ' ')

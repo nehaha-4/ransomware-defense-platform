@@ -263,7 +263,7 @@ class CanaryManager:
     def _report(self, tripped: list[dict[str, Any]]) -> None:
         from rdp_common.schemas.risk import ContributingSignal, RiskScore
         from services.api.app import standalone
-        from services.api.app.live_monitor import ACTIVITY, LIVE, _writer_info
+        from services.api.app.live_monitor import ACTIVITY, LIVE, _writer_info, writer_advice
         from services.api.app.protection import PAUSED, PROTECTION
 
         writer = LIVE.identify_writer([item["path"] for item in tripped])
@@ -276,7 +276,7 @@ class CanaryManager:
         info = {"scorer": "decoy-files", "source": SOURCE}
         if writer:
             info.update(_writer_info(writer, "live attribution"))
-            actions.insert(0, f"Stop {writer['name']} (PID {writer['pid']}): {writer['method']} when the decoy was touched")
+            actions.insert(0, writer_advice(writer, when=" when the decoy was touched"))
         score = RiskScore(
             host_id=standalone.host_id(), risk=100, confidence=0.95,
             process_guid=f"{writer['pid']}:{writer['create_time']}" if writer else None,

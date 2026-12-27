@@ -9,7 +9,7 @@ export type HourBucket = { key: string; label: string; maxRisk: number | null; a
 
 /** Max/avg risk per hour for the last `hours` hours (local time labels). */
 export function buildHourlyRisk(events: RiskEvent[], now = new Date(), hours = 24): HourBucket[] {
-  const end = Math.floor(now.getTime() / HOUR) * HOUR
+  const end = new Date(now).setMinutes(0, 0, 0) // whole hours on this PC's clock (India is half an hour off UTC hours)
   const buckets = Array.from({ length: hours }, (_, index) => {
     const start = end - (hours - 1 - index) * HOUR
     const date = new Date(start)

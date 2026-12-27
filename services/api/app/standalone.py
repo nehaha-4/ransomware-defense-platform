@@ -499,11 +499,11 @@ class FolderDetectionWorker:
         model_info = {"scorer": "standalone-folder-detector", "source": source}
         process_guid = None
         if isinstance(writer, dict) and writer.get("pid"):
-            from services.api.app.live_monitor import _writer_info
+            from services.api.app.live_monitor import _writer_info, writer_advice, writer_is_guess
 
             model_info.update(_writer_info(writer, "live attribution"))
             process_guid = f"{writer['pid']}:{writer.get('create_time')}"
-            actions.insert(0, f"Stop {writer.get('name')} (PID {writer['pid']}): {writer.get('method', 'attributed')} as the writer")
+            actions.insert(len(actions) if writer_is_guess(writer) else 0, writer_advice(writer))
         return RiskScore(
             event_id=uuid5(NAMESPACE_URL, f"rdp-finding:{signature}"),
             host_id=host_id(),

@@ -138,7 +138,8 @@ type Bank = { default: string[] } & Partial<Record<Persona, string[]>>
 
 // ------------------------------------------------------------------ phrase banks
 
-const B: Record<string, Bank> = {
+/** Everything the attacker can say (exported for the analyser tests). */
+export const B: Record<string, Bank> = {
   opening: {
     default: ['This is {group}. Your network is under our control. Files like {files} are encrypted. The price for the decryptor is {price}. You have {hours} hours.'],
     businesslike: [
@@ -887,44 +888,106 @@ export function endOffline(id: string): NegotiationSession {
   return structuredClone(session)
 }
 
+/** What an attacker statement is doing, how dangerous it is, and a reply that answers exactly that. First match wins. */
+type Reading = {
+  id: string
+  test: RegExp
+  tactic: string
+  type: string
+  severity: StatementAnalysis['severity']
+  action: string
+  reply: string
+}
+
+const READINGS: Reading[] = [
+  { id: 'DDoS threat', test: /\bddos|website will go offline|take (down )?your (web)?site|flood your/, tactic: 'Triple extortion (DDoS threat)', type: 'Service disruption', severity: 'critical',
+    action: 'Alert your hosting or DDoS protection provider and prepare a status page.',
+    reply: 'Taking our website offline will not speed this up. If you want us to keep talking, stop the threats and answer our questions.' },
+  { id: 'third-party pressure', test: /(email|contact|call|tell|inform|write to)\w*\s+(all\s+|to\s+)?(your|the)\s+(\w+\s+){0,2}(customers|patients|parents|students|clients|residents|guests|account holders|partners|employees|staff|press)|why their data|contact list/, tactic: 'Third-party pressure (contacting your customers)', type: 'Data exposure', severity: 'critical',
+    action: 'Assume data was copied: involve legal counsel, start breach notification planning and prepare your own message to the people affected before the attacker contacts them.',
+    reply: 'Contacting other people will not change our process. Send a list of the data you claim to have, so we can check it.' },
+  { id: 'proof delivered', test: /(test|sample) file (is|was|has been) decrypted|decrypted your (sample|test|file)|proof is done|you (have seen|saw) (we can|the proof)|seen we can do it/, tactic: 'Proof delivered, now pushing for payment', type: 'Financial extortion', severity: 'medium',
+    action: 'Open the decrypted file on an isolated computer and check that it is complete. One working file does not prove that everything can be recovered. Keep testing your backups.',
+    reply: 'We received the file and our team is checking it. One small file is not enough for a decision. Please decrypt two more files that we choose, from different servers.' },
+  { id: 'police warning', test: /police|law enforcement|\bfbi\b|authorities|interpol/, tactic: 'Intimidation (do not involve the police)', type: 'Psychological pressure', severity: 'high',
+    action: 'Report the attack anyway (in India: cybercrime.gov.in or 1930, and CERT-In). Do not discuss it with the attacker.',
+    reply: 'We are focused on getting our systems working again. Let us stay with the open questions about the decryption.' },
+  { id: 'stolen-data evidence', test: /file tree|directory listing|sample documents|index of|check the portal|already (seen|public)|random documents/, tactic: 'Double extortion (showing stolen data)', type: 'Data exposure', severity: 'critical',
+    action: 'Save the listing as evidence, check which people and records it covers, and start breach notification planning with legal counsel.',
+    reply: 'We are checking the listing you mention. Tell us exactly which systems the data came from and when you copied it.' },
+  { id: 'leak threat', test: /\bleak|publish|release|sell (it|them|your|the)|expos(e|ing)|\bblog\b|buyers|goes? public|post(ed)? (it|your|three|the)|data is (gone|public)|(stole|copied|downloaded) (your|all|the)|have (your|the) data|data we copied/, tactic: 'Double extortion (data leak threat)', type: 'Data exposure', severity: 'high',
+    action: 'Assume data was copied: start breach notification planning, prepare customer communication and check outbound logs for large uploads.',
+    reply: 'Before we discuss anything, send a listing of the data you claim to have, so we can check whether it is ours.' },
+  { id: 'fresh price rise', test: /price (just )?(went|goes|is going) (up|to)|price doubles|insurer pays|insurance/, tactic: 'Price increase as punishment', type: 'Financial extortion', severity: 'high',
+    action: 'Stay calm and do not answer with a higher offer. Never confirm insurance cover or finances.',
+    reply: 'Raising the price makes an agreement less likely. We can only continue on the basis of your earlier figure.' },
+  { id: 'discount offer', test: /discount|special offer|early payment|today only|goodwill|quick deal/, tactic: 'Time-limited discount (rush tactic)', type: 'Financial extortion', severity: 'medium',
+    action: 'Do not let the discount set your timetable. A lower price shows there is more room to negotiate.',
+    reply: 'We cannot decide on a short offer window. We need time to review this properly.' },
+  { id: 'deletion promise', test: /delet(e|ion) (the data|log|report)|we (always )?delete|guarantee|keeping our word|our reputation|security report/, tactic: 'Reassurance (promise that cannot be checked)', type: 'Psychological pressure', severity: 'medium',
+    action: 'Do not rely on a deletion promise: nobody can verify it. Treat the data as exposed either way.',
+    reply: 'A promise is not proof. How can we verify that the data is deleted and that no copy was sold?' },
+  { id: 'proof offer', test: /send (us )?(one|two|a|1|2)\b.{0,30}file|decrypt it for free|free decryption|you want proof/, tactic: 'Proof offered (building trust)', type: 'Trust building', severity: 'low',
+    action: 'Accept the test. Send an encrypted copy of a harmless file without personal data, never the original.',
+    reply: 'We will send one encrypted file. Please return it decrypted together with the exact time it takes.' },
+  { id: 'claim about backups', test: /backups?\b|restor(e|ing)/, tactic: 'Undermining your recovery', type: 'Psychological pressure', severity: 'high',
+    action: 'Do not tell the attacker anything about your backups. Test them on an isolated computer and keep them offline.',
+    reply: 'We are looking at all our options. Meanwhile, please answer our question about the decryption.' },
+  { id: 'final price', test: /final price|our floor|not go lower|no more discounts|^final\b|is final/, tactic: 'Take-it-or-leave-it (final price)', type: 'Financial extortion', severity: 'medium',
+    action: 'Treat "final" as a tactic. Use the pause to finish checking the backups and to brief legal counsel.',
+    reply: 'We have noted your price. Our review is not finished, and we will answer when it is.' },
+  { id: 'counter-offer', test: /not serious|too low|insult|is this a joke|we can (go to|do)|reduce to|revised price|not enough|real number|does not work for us/, tactic: 'Counter-offer (price anchoring)', type: 'Financial extortion', severity: 'medium',
+    action: 'Move slowly and in small steps, and link every step to something in return, such as more test files.',
+    reply: 'That is still far beyond what we can consider. What do you offer in return for a decision, for example more decrypted files?' },
+  { id: 'intimidation', test: /destroy|\bdelete|never see|regret|angr(y|ier)|you will pay|waste (our|of) time|wasting time|are gone|gone unless|no games|testing our patience|careful\b|or else/, tactic: 'Intimidation', type: 'Psychological pressure', severity: 'high',
+    action: 'Do not react to the threat or answer in anger. Keep one calm person as the only contact and save every message as evidence.',
+    reply: 'We are taking this seriously and we are working on it. Threats do not make it faster. Please answer our open question.' },
+  { id: 'deadline', test: /\bhours?\b|deadline|within|\btoday|tomorrow|tonight|\bdays?\b|clock|no more time|last extension|hurry/, tactic: 'Urgency / deadline pressure', type: 'Psychological pressure', severity: 'medium',
+    action: 'Deadlines are nearly always movable. Ask for more time and use it to find out what was hit and to test the backups.',
+    reply: 'We need more time to assess the situation. Please extend the deadline and confirm that you can decrypt a test file.' },
+  { id: 'payment instructions', test: /payment (details|instructions)|wallet|only inside our portal|we accept/, tactic: 'Moving you towards payment', type: 'Financial extortion', severity: 'medium',
+    action: 'Do not pay or agree to pay. That decision belongs to management with legal counsel and the police.',
+    reply: 'We are not at the payment stage. First we need complete proof that all our files can be recovered.' },
+  { id: 'payment demand', test: /[$€£₹]\s?\d|\bbitcoin|\bbtc\b|\bpay(ment|ing|s)?\b|monero|\busd\b|\bprice|\bmoney\b|\bransom\b|settle|crore|lakh/, tactic: 'Payment demand (price anchoring)', type: 'Financial extortion', severity: 'medium',
+    action: 'Do not react to the figure and do not name one yourself yet. Ask for proof first and keep testing your backups.',
+    reply: 'We cannot discuss an amount before we know that you can decrypt our files. Please decrypt this small sample file first.' },
+  { id: 'claim of control', test: /encrypted|locked|under our control|owns your network|decryptor|decryption (key|tool)/, tactic: 'Showing control over your files', type: 'Loss of access', severity: 'medium',
+    action: 'Disconnect the affected computers, find out what was encrypted and test the backups.',
+    reply: 'We need proof that you can decrypt our files. Please decrypt this small sample file first.' },
+  { id: 'attempt to draw you out', test: /still there|are you (hiding|listening)|hello|hey\b|answer|what do you want|say clearly|make an offer|who are you|we are waiting|you speak with|take your time|we can wait/, tactic: 'Fishing for a reaction', type: 'Psychological pressure', severity: 'low',
+    action: 'You do not have to answer at once. Agree inside the team what you want to ask next, then send one short, calm message.',
+    reply: 'We are here and we are reviewing the situation. We will come back to you with our questions.' },
+]
+
 export function analyzeOffline(statement: string): StatementAnalysis {
-  const text = statement.toLowerCase()
-  const leak = has(text, ['leak', 'publish', 'release', 'sell your data', 'expose', 'blog', 'buyers'])
-  const deadline = has(text, ['hour', 'deadline', 'within', 'today', 'tomorrow', 'days', 'clock'])
-  const money = has(text, ['$', 'bitcoin', 'btc', 'pay', 'monero', 'usd', 'price'])
-  const intimidation = has(text, ['police', 'destroy', 'delete', 'never see', 'regret', 'angry', 'you will'])
-  const third = has(text, ['customers', 'patients', 'parents', 'clients', 'email your', 'contact your'])
-  const ddos = has(text, ['ddos', 'website will go offline', 'take down your site'])
-  const discount = has(text, ['discount', 'special offer', 'early payment'])
-  const tactic = ddos ? 'Triple extortion (DDoS threat)'
-    : third ? 'Third-party pressure (contacting customers)'
-      : leak ? 'Double extortion (data leak threat)'
-        : discount ? 'Time-limited discount (rush tactic)'
-          : intimidation ? 'Intimidation'
-            : deadline ? 'Urgency / deadline pressure'
-              : money ? 'Price anchoring' : 'General pressure'
-  const severity = (leak && deadline) || third || ddos ? 'critical' : leak || intimidation ? 'high' : deadline || discount ? 'medium' : 'low'
-  const response = leak || third
-    ? 'Before we discuss anything, send a listing of the data you claim to have and decrypt one sample file.'
-    : discount
-      ? 'We cannot make decisions on a 12-hour window. We need time to review this properly.'
-      : deadline
-        ? 'We need more time to assess the situation. Please confirm you can decrypt a test file.'
-        : 'We need proof that you can decrypt our files. Please decrypt this small sample file first.'
-  const found = [leak && 'leak threat', deadline && 'deadline', money && 'payment demand', intimidation && 'intimidation', third && 'third-party pressure', ddos && 'DDoS threat', discount && 'discount offer'].filter(Boolean)
+  const text = statement.toLowerCase().replace(/[’‘]/g, "'").trim()
+  const matches = READINGS.filter(reading => reading.test.test(text))
+  const main = matches[0]
+  const order = ['low', 'medium', 'high', 'critical'] as const
+  let level = Math.max(0, ...matches.map(reading => order.indexOf(reading.severity)))
+  // A leak threat with a clock on it is the most dangerous combination.
+  if (matches.some(reading => reading.id === 'leak threat') && matches.some(reading => reading.id === 'deadline')) level = 3
+  const severity = order[level]
+  const others = matches.slice(1, 4).map(reading => reading.id)
   return {
-    attacker_tactic: tactic,
-    threat_type: ddos ? 'Service disruption' : leak || third ? 'Data exposure' : money ? 'Financial extortion' : 'Psychological pressure',
+    attacker_tactic: main?.tactic ?? 'No known pressure tactic',
+    threat_type: main?.type ?? 'Unclear',
     severity,
-    negotiation_pressure: severity === 'critical' || severity === 'high' ? 'high' : severity === 'medium' ? 'medium' : 'low',
-    recommended_defensive_action: leak || third
-      ? 'Assume data was copied: start breach notification planning, prepare customer communications and check outbound logs for exfiltration.'
-      : ddos
-        ? 'Alert your hosting / DDoS protection provider and prepare a status page.'
-        : 'Use the time to verify backups and scope the incident.',
+    negotiation_pressure: level >= 2 ? 'high' : level === 1 ? 'medium' : 'low',
+    recommended_defensive_action: main?.action ?? 'This does not read like a typical attacker message. Ask what they mean, and keep checking the backups in the meantime.',
     avoid_revealing: ['Cyber-insurance cover', 'Backup status', 'Company finances', 'Who has authority to pay', 'How and when you detected the attack'],
-    recommended_response: response,
-    explanation: `Fast analyser found: ${found.join(', ') || 'no strong indicators'}.`,
+    recommended_response: main?.reply ?? 'Please explain what you mean, and tell us exactly what you are asking for.',
+    explanation: main
+      ? `Recognised: ${main.id}${others.length ? `. Also in this message: ${others.join(', ')}` : ''}.`
+      : 'No typical extortion wording was found: no threat, deadline, price or proof.',
     ollama_model: OFFLINE_MODEL,
   }
 }
+
+/** Ready-made statements for the analyser, one click each. */
+export const SAMPLE_STATEMENTS: Array<{ label: string; text: string }> = [
+  { label: 'Leak threat', text: 'Pay $50,000 within 48 hours or your data will be released.' },
+  { label: 'Test file done', text: 'Your test file is decrypted and uploaded to the chat portal. Proof is done. Now we talk about money.' },
+  { label: 'Discount', text: 'Special offer: pay within 12 hours and the price is $80,000. After that, back to $100,000.' },
+  { label: 'No police', text: 'Call the police and the price doubles. Waste our time and you will regret it.' },
+]

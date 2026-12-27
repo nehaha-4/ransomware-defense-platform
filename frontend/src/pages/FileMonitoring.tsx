@@ -2,6 +2,7 @@ import React, { Fragment, useEffect, useState } from 'react'
 import { getFileEntropy, type FileEntropyRecord } from '../api'
 import EntropyCharts, { HIGH_ENTROPY } from '../components/charts/EntropyCharts'
 import PageGuide from '../components/PageGuide'
+import { TimeCell } from '../components/TableBits'
 
 function showEntropy(value: number | null): string {
   return value == null ? 'unavailable' : value.toFixed(2)
@@ -42,18 +43,18 @@ export function FileEntropyView({ items, loading, error, notice, detail, openId,
       {items.length > 0 ? (
         <div className="card p-4 overflow-x-auto">
         <table className="w-full text-sm">
-          <thead className="text-gray-400 text-left"><tr><th>Time</th><th>File</th><th>Event</th><th>Previous entropy</th><th>Current entropy</th><th>Change</th><th>Measurement</th></tr></thead>
+          <thead className="text-gray-400 text-left"><tr>{['Time', 'File', 'Event', 'Previous entropy', 'Current entropy', 'Change', 'Measurement'].map(head => <th key={head} className="pr-3">{head}</th>)}</tr></thead>
           <tbody>
             {items.map((item) => (
               <Fragment key={item.id}>
                 <tr className="border-t border-gray-700 cursor-pointer" onClick={() => onToggle(item.id)}>
-                  <td className="py-2 text-gray-300">{item.timestamp}</td>
-                  <td className="py-2 text-gray-200 break-all">{item.path}</td>
-                  <td className="py-2">{item.event}</td>
-                  <td className="py-2">{showEntropy(item.entropy_before)}</td>
+                  <td className="py-2 pr-3"><TimeCell ts={item.timestamp} /></td>
+                  <td className="py-2 pr-3 text-gray-200 break-all">{item.path}</td>
+                  <td className="py-2 pr-3">{item.event}</td>
+                  <td className="py-2 pr-3">{showEntropy(item.entropy_before)}</td>
                   <td className={`py-2 tabular-nums ${item.entropy_after != null && item.entropy_after >= HIGH_ENTROPY ? 'text-red-300 font-semibold' : ''}`}>{showEntropy(item.entropy_after)}</td>
-                  <td className="py-2">{item.entropy_delta == null ? 'unavailable' : item.entropy_delta.toFixed(2)}</td>
-                  <td className="py-2">{item.measurement_mode}</td>
+                  <td className="py-2 pr-3">{item.entropy_delta == null ? 'unavailable' : item.entropy_delta.toFixed(2)}</td>
+                  <td className="py-2 pr-3">{item.measurement_mode}</td>
                 </tr>
                 {openId === item.id ? (
                   <tr className="border-t border-gray-800">

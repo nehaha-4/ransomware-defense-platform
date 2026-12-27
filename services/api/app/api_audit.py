@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Query
@@ -83,6 +84,18 @@ class ResponseEventOut(BaseModel):
     signal_details: list[dict[str, object]]
 
 
+def _actions(payload: dict) -> list[str]:
+    """Recommended steps of a stored event. Versions before 2.8.3 wrote "Stop x.exe" even when the program was only a guess."""
+    steps, guesses = [], []
+    for action in (str(item) for item in (payload.get("recommended_actions") or [])):
+        old = re.match(r"Stop (.+? \(PID \d+\)): .*this is a guess", action)
+        if old:
+            guesses.append(f"Check which program changed the files: not known for sure. {old.group(1)} was writing the most at that moment, which can be a coincidence")
+        else:
+            steps.append(action)
+    return steps + guesses
+
+
 @router.get("/audit-logs")
 def get_audit_logs(limit: int = Query(100, ge=1, le=200)) -> dict[str, object]:
     """Unified live audit trail from existing persisted rows.
@@ -106,7 +119,7 @@ def get_audit_logs(limit: int = Query(100, ge=1, le=200)) -> dict[str, object]:
 
             for row in risk_rows:
                 payload = row.payload or {}
-                actions = [str(action) for action in (payload.get("recommended_actions") or [])]
+                actions = _actions(payload)
                 entries.append((row.created_at, AuditEventOut(
                     id=str(row.id),
                     kind="detection",
@@ -229,7 +242,7 @@ def get_risk_events(limit: int = Query(50, ge=1, le=200)) -> dict[str, object]:
             items: list[RiskEventOut] = []
             for row in rows:
                 payload = row.payload or {}
-                actions = payload.get("recommended_actions") or []
+                actions = _actions(payload)
                 ml_data = payload.get("ml")
                 ml_prediction = payload.get("ml_prediction")
                 if not isinstance(ml_prediction, str):
@@ -247,7 +260,7 @@ def get_risk_events(limit: int = Query(50, ge=1, le=200)) -> dict[str, object]:
                         contributing_signals=row.contributing_signals or [],
                         signal_details=payload.get("signal_details") or [],
                         explanation=payload.get("explanation"),
-                        recommended_actions=[str(action) for action in actions],
+                        recommended_actions=actions,
                         classification=payload.get("classification")
                         if isinstance(payload.get("classification"), str)
                         else None,
@@ -286,7 +299,7 @@ def get_response_events(limit: int = Query(50, ge=1, le=200)) -> dict[str, objec
             items: list[ResponseEventOut] = []
             for row in risk_rows:
                 payload = row.payload or {}
-                recommendations = [str(action) for action in (payload.get("recommended_actions") or [])]
+                recommendations = _actions(payload)
                 signal_details = payload.get("signal_details") or []
                 decisions = audits_by_risk_id.get(str(row.id), [])
                 if not decisions:

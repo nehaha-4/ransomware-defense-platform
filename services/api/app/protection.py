@@ -49,6 +49,8 @@ logger = logging.getLogger("rdp.protection")
 
 Mode = Literal["automatic", "manual", "simulate"]
 MODES = ("automatic", "manual", "simulate")
+OWN_CODE_FOLDERS = ("engine", "services", "packages", "frontend", "config", "scripts", "alembic", "tests")
+OWN_CODE_SUFFIXES = {".py", ".js", ".mjs", ".ts", ".tsx", ".css", ".html", ".json", ".gz", ".yaml", ".ps1", ".sh"}
 STATE_WORDS = {"quarantined": "quarantined automatically", "would_quarantine": "would be quarantined (simulation)",
                "held": "held for administrator review", "monitoring": "being monitored", "released": "released as safe",
                "logged": "logged", "deleted": "deleted"}
@@ -380,7 +382,17 @@ class ProtectionManager:
         norm = _norm(path)
         if not any(norm == r or norm.startswith(r + "/") for r in roots):
             return "the file is outside the monitored folders"
+        if self._own_program_file(path):
+            return "this file belongs to the Ransomware Defense Platform, which needs it to start"
         return None
+
+    @staticmethod
+    def _own_program_file(path: Path) -> bool:
+        """The platform's own code. Moving it away would stop the platform from starting again."""
+        root = _norm(Path(__file__).resolve().parents[3])
+        norm = _norm(path)
+        return path.suffix.lower() in OWN_CODE_SUFFIXES and any(norm.startswith(f"{root}/{folder}/") for folder in OWN_CODE_FOLDERS) \
+            or norm in {f"{root}/{name}" for name in ("run.py", "start.bat", "stop.bat", "start.sh", "pyproject.toml")}
 
     def _quarantine(self, entry: dict[str, Any]) -> dict[str, Any]:
         raw = entry.get("path")
@@ -575,7 +587,9 @@ def contain_case(session, case_id, *, operator: str) -> dict[str, Any]:
     # 1. The process that wrote the files.
     if info.get("writer_pid"):
         proc = {"pid": int(info["writer_pid"]), "name": info.get("writer_name"), "create_time": float(info.get("writer_create_time") or 0)}
-        if mode == "simulate":
+        if "guess" in str(info.get("writer_attribution") or ""):
+            outcome = {"status": "not_needed", "detail": f"No program was stopped: {proc['name']} (PID {proc['pid']}) was only the busiest program at that moment, not proven to be the cause."}
+        elif mode == "simulate":
             outcome = {"status": "simulated", "detail": f"Simulation mode: {proc['name']} (PID {proc['pid']}) would be stopped."}
         else:
             outcome = stop_process(proc)

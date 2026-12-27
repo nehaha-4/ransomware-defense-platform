@@ -79,7 +79,7 @@ SYSTEM_ROOTS = [
 PROTECTED_PROCESS_NAMES = {
     "system", "system idle process", "registry", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe",
     "services.exe", "lsass.exe", "svchost.exe", "explorer.exe", "dwm.exe", "fontdrvhost.exe", "msmpeng.exe",
-    "searchindexer.exe", "onedrive.exe", "systemd", "init", "kthreadd", "launchd", "sshd", "kernel_task",
+    "searchindexer.exe", "onedrive.exe", "onedrive.sync.service.exe", "systemd", "init", "kthreadd", "launchd", "sshd", "kernel_task",
 }
 
 # Commands that ransomware runs before encrypting, to stop victims from recovering.
@@ -1116,7 +1116,7 @@ class LiveMonitor:
         }, kind="process", risk_event_id=str(created) if created else None)
 
     def packet_finding(self, finding: Any) -> None:
-        """A packet-capture rule fired (Tor, SMB spreading, port sweep...): record it as a live network detection."""
+        """A packet-capture rule fired (traffic rate or many ports): record it as a live network detection."""
         risk = int(getattr(finding, "risk_score", 0) or 0)
         if risk < 25:
             return
@@ -1241,6 +1241,19 @@ def _watch_root() -> Path:
     from services.api.app.api_scanner import watch_root
 
     return watch_root()
+
+
+def writer_is_guess(proc: dict[str, Any] | None) -> bool:
+    """Only the busiest writer at that moment, not a program that was recognised."""
+    return "guess" in str((proc or {}).get("method") or "") or (proc or {}).get("confidence") == "medium"
+
+
+def writer_advice(proc: dict[str, Any], *, when: str = "") -> str:
+    """The recommended step about the program. A guess is never turned into the instruction to stop something."""
+    label = f"{proc.get('name')} (PID {proc.get('pid')})"
+    if writer_is_guess(proc):
+        return f"Check which program changed the files: not known for sure. {label} was writing the most at that moment, which can be a coincidence"
+    return f"Stop {label}: {proc.get('method') or 'identified'}{when}"
 
 
 def _writer_info(proc: dict[str, Any], method: str) -> dict[str, str]:

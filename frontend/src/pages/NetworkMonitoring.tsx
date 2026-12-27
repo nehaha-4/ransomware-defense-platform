@@ -571,7 +571,7 @@ export default function NetworkMonitoring() {
             <tbody>
               {visibleSocketRows.map(row => (
                 <tr key={row.id} className="border-t border-gray-700">
-                  <td className="py-2 text-gray-300">{row.timestamp}</td><td>{row.src_ip}:{row.src_port}</td>
+                  <td className="py-2 text-gray-300 whitespace-nowrap">{new Date(row.timestamp).toLocaleString()}</td><td>{row.src_ip}:{row.src_port}</td>
                   <td>{row.dst_ip ? `${row.dst_ip}:${row.dst_port ?? ''}` : 'none'}</td><td>{row.protocol}</td>
                   <td>{row.status ?? 'unavailable'}</td><td>{row.process_name ?? (row.pid != null ? `pid ${row.pid}` : 'unavailable')}</td>
                 </tr>

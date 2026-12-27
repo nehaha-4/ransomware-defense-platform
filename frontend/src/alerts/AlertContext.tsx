@@ -49,6 +49,8 @@ type AlertContextValue = {
 
 const HISTORY_KEY = 'rdp-alert-history-v1'
 const SEEN_KEY = 'rdp-alert-seen-v1'
+const CATCH_UP_KEY = 'rdp-alert-catch-up-v283'
+const CATCH_UP_MS = 24 * 3_600_000
 const MAX_HISTORY = 300
 const POLL_MS = 10_000
 
@@ -80,8 +82,9 @@ export function alertFromRiskEvent(event: RiskEvent): OperatorAlert {
     kind: 'risk',
     severity,
     title,
-    message: `Risk ${event.risk}/100 on ${event.host_id}. Signals: ${event.contributing_signals.slice(0, 3).join(', ') || 'none recorded'}${event.contributing_signals.length > 3 ? ', …' : ''}`,
-    createdAt: new Date().toISOString(),
+    message: `Risk ${event.risk}/100 on ${event.host_id}. Signals: ${event.contributing_signals.slice(0, 3).join(', ').replace(/_/g, ' ') || 'none recorded'}${event.contributing_signals.length > 3 ? ', …' : ''}`,
+    // When it happened, not when this browser heard about it.
+    createdAt: event.timestamp && Number.isFinite(Date.parse(event.timestamp)) ? new Date(event.timestamp).toISOString() : new Date().toISOString(),
     sourceTime: event.timestamp,
     riskEventId: event.id,
     risk: event.risk,
@@ -109,6 +112,25 @@ export function alertFromScan(result: ScanResult): OperatorAlert {
 /** Pure selection logic (exported for tests): which events are new and alert-worthy. */
 export function selectNewAlertEvents(events: RiskEvent[], seen: Set<string>, threshold: number): RiskEvent[] {
   return events.filter(event => event.risk >= threshold && !seen.has(event.id))
+}
+
+/**
+ * Events from the last 24 hours that this browser has not turned into an alert yet, for example because they
+ * happened while the page was closed. `seen` is null on the first run of this version: older versions marked
+ * such events as seen without ever showing them, so only the alert history counts then.
+ */
+export function selectMissedEvents(events: RiskEvent[], seen: Set<string> | null, historyIds: Set<string>, threshold: number, now = Date.now()): RiskEvent[] {
+  return events.filter(event => {
+    const time = Date.parse(event.timestamp ?? '')
+    return event.risk >= threshold && !event.demo && Number.isFinite(time) && now - time < CATCH_UP_MS
+      && !historyIds.has(`risk-${event.id}`) && !seen?.has(event.id)
+  })
+}
+
+export function mergeAlerts(incoming: OperatorAlert[], current: OperatorAlert[]): OperatorAlert[] {
+  const known = new Set(current.map(item => item.id))
+  return [...incoming.filter(item => !known.has(item.id)), ...current]
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, MAX_HISTORY)
 }
 
 let audioContext: AudioContext | null = null
@@ -154,6 +176,8 @@ function desktopNotify(alert: OperatorAlert) {
 export function AlertProvider({ children }: { children: React.ReactNode }) {
   const preferences = usePreferences()
   const [alerts, setAlerts] = useState<OperatorAlert[]>(() => readJson<OperatorAlert[]>(HISTORY_KEY, []))
+  const alertsRef = useRef(alerts)
+  alertsRef.current = alerts
   const [toasts, setToasts] = useState<OperatorAlert[]>([])
   const [apiOnline, setApiOnline] = useState<boolean | null>(null)
   const [lastCheck, setLastCheck] = useState<string | null>(null)
@@ -167,7 +191,7 @@ export function AlertProvider({ children }: { children: React.ReactNode }) {
 
   const push = useCallback((incoming: OperatorAlert[]) => {
     if (incoming.length === 0) return
-    setAlerts(current => [...incoming, ...current].slice(0, MAX_HISTORY))
+    setAlerts(current => mergeAlerts(incoming, current))
     // Show at most one new toast per poll and two on screen; the rest stay in the alert history (bell + Alert Center).
     setToasts(current => [...incoming.slice(0, 1), ...current].slice(0, 2))
     const prefs = getPreferences()
@@ -211,7 +235,13 @@ export function AlertProvider({ children }: { children: React.ReactNode }) {
           if (risks.available) {
             const seen = seenRef.current
             if (!primedRef.current) {
-              // First load: everything already stored counts as seen; alert only on new arrivals.
+              // First load: threats from while the page was closed go quietly into the alert list (no sound, no pop-up).
+              if (!prefs.demoMode) {
+                const firstRun = !readJson<boolean>(CATCH_UP_KEY, false)
+                const missed = selectMissedEvents(risks.items, firstRun ? null : seen, new Set(alertsRef.current.map(item => item.id)), prefs.alertThreshold)
+                if (missed.length) setAlerts(current => mergeAlerts(missed.map(alertFromRiskEvent), current))
+                writeJson(CATCH_UP_KEY, true)
+              }
               risks.items.forEach(item => seen.add(item.id))
               primedRef.current = true
             } else {

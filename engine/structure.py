@@ -18,6 +18,7 @@ Only bounded amounts are read, nothing is written and no file content is execute
 
 from __future__ import annotations
 
+import base64
 import math
 import re
 import struct
@@ -274,6 +275,14 @@ def _gif(data: bytes, complete: bool) -> tuple[str, str]:
     return cut
 
 
+def _ascii85(body: bytes) -> bytes:
+    """Page parts written as text (ReportLab and other tools do this). Raises ValueError when it is not valid text."""
+    text = b"".join(body.split())
+    end = text.find(b"~>")
+    text = text[:end] if end >= 0 else text[:len(text) // 5 * 5 - 5]  # cut off by the window: whole groups only
+    return base64.a85decode(text)
+
+
 def _pdf(data: bytes, complete: bool) -> tuple[str, str]:
     encrypted = b"/Encrypt" in data
     good = bad = unpacked = 0
@@ -281,14 +290,26 @@ def _pdf(data: bytes, complete: bool) -> tuple[str, str]:
         for hit in re.finditer(rb"/FlateDecode[^\0]{0,200}?>>\s*stream\r?\n", data):
             if b"/ASCII" in hit.group() or b"/DCT" in hit.group() or b"/Crypt" in hit.group():
                 continue
+            before = re.search(rb"/(\w+)Decode\s*$", data[max(0, hit.start() - 40):hit.start()])  # an earlier filter in the same list
+            if before and before.group(1) != b"ASCII85":
+                continue
             body = data[hit.end():hit.end() + 131072]
             if len(body) < 64:
                 break
+            end = body.find(b"endstream")
+            if end >= 0:
+                body = body[:end]
             try:
+                if before:
+                    body = _ascii85(body)
                 unpacked += len(zlib.decompressobj().decompress(body, 1024 * 1024))
                 good += 1
-            except zlib.error:
-                bad += 1
+            except (zlib.error, ValueError) as exc:
+                # Some PDF writers leave out or shorten the checksum; the text itself unpacked fine, and PDF readers accept it.
+                if "incorrect data check" in str(exc):
+                    good += 1
+                else:
+                    bad += 1
             if good + bad >= 400 or unpacked > MAX_INFLATE:
                 break
     if bad >= 2 and bad >= 0.03 * (good + bad):

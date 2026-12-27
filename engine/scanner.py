@@ -65,6 +65,8 @@ COMPRESSED_EXTENSIONS = {
 }
 TEXT_EXTENSIONS = {".txt", ".csv", ".md", ".json", ".xml", ".html", ".htm", ".log", ".py", ".js", ".ts",
                    ".css", ".ini", ".yaml", ".yml", ".sql", ".java", ".c", ".cpp", ".rtf"}
+# Program code. Ransom notes are never written as code, but security tools quote their wording.
+CODE_EXTENSIONS = {".py", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".css", ".java", ".c", ".cpp"}
 # Other everyday types: together with the sets above, the extensions a normal file is expected to have.
 OTHER_KNOWN_EXTENSIONS = {".bmp", ".tif", ".tiff", ".svg", ".epub", ".oxps", ".xps", ".dwg", ".dxf", ".eps", ".ps1", ".ics", ".odp",
                           ".docm", ".xlsm", ".pptm", ".heic", ".wav", ".wma", ".wmv", ".flac", ".aac", ".pst", ".ost", ".mdb", ".accdb",
@@ -239,11 +241,13 @@ def analyze(name: str, *, size: int, entropy: float | None, header: bytes, text_
     if text_sample:
         found = [word for word in RANSOM_NOTE_WORDS if word in text_sample.lower()]
         if len(found) >= 2:
-            if VICTIM_WORDING.search(text_sample):
+            readable_code = effective_ext in CODE_EXTENSIONS and _printable_ratio(header) >= 0.9
+            if VICTIM_WORDING.search(text_sample) and not readable_code:
                 indicators.append(Indicator("ransom_note_text", "Ransom-note wording", "Contains: " + ", ".join(found[:5]), 40))
             else:
                 indicators.append(Indicator("ransom_topic", "Text about ransomware",
-                                            "Mentions " + ", ".join(found[:5]) + ", but does not threaten the reader", 5))
+                                            "Mentions " + ", ".join(found[:5]) + (" in program code, not in a note to the reader" if readable_code
+                                                                                  else ", but does not threaten the reader"), 5))
 
     risk = min(100, sum(item.points for item in indicators))
     severity = severity_for(risk)
@@ -289,6 +293,8 @@ def _with_ml(result: ScanResult, scorer) -> ScanResult:
         result.ml = None
     ml = result.ml
     points = ml_points(result.risk, ml["probability"]) if ml else 0
+    if _extensions(result.name)[0] in CODE_EXTENSIONS and {item.id for item in result.indicators} == {"ransom_topic"}:
+        points = 0  # the model reacts to the quoted wording only
     if ml and points:
         why = "; ".join(ml.get("reasons") or []) or "pattern learned from ransomware samples"
         result.indicators.append(Indicator("ml_model", "Machine-learning model: likely ransomware",

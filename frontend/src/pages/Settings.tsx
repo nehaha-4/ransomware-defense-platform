@@ -152,7 +152,7 @@ export default function Settings() {
               <dt className="text-gray-400">Config</dt><dd className="break-all">{health?.config_files_loaded?.length ?? 0} file(s) from {health?.config_dir ?? '—'}</dd>
               {deps ? (['database', 'redis', 'hmac'] as const).map(key => (
                 <React.Fragment key={key}>
-                  <dt className="text-gray-400">{key === 'database' ? 'PostgreSQL' : key === 'redis' ? 'Redis' : 'HMAC secret'}</dt>
+                  <dt className="text-gray-400">{key === 'database' ? 'Database' : key === 'redis' ? 'Redis' : 'HMAC secret'}</dt>
                   <dd className={DEP_STYLE[deps[key].status] ?? ''}>{deps[key].status.replace('_', ' ')}{key !== 'hmac' ? ` · ${deps[key].latency_ms} ms` : ''}{deps[key].detail && deps[key].status !== 'reachable' && deps[key].status !== 'configured' ? <span className="block text-xs text-gray-500">{deps[key].detail}</span> : null}</dd>
                 </React.Fragment>
               )) : <><dt className="text-gray-400">Dependencies</dt><dd className="text-gray-500">/health/dependencies not available</dd></>}
