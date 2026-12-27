@@ -14,6 +14,7 @@
 - A new serious threat no longer moves you away from the Alert Center, Live Scanner, Network Monitoring or Negotiation Simulator; the threat window still appears.
 - Host Monitoring no longer marks a program as suspicious when it was only a guess.
 - Network Monitoring shows the live connections first. Packet capture suggests the network that is in use instead of the internal loopback one, and "Run as administrator" on `start.bat` now also works when protection is already running.
+- Medium findings (risk 25 to 49) now raise alerts too. The alert level is still set in Settings.
 - The Dashboard's Response status chart counts the files Live Protection really quarantined, held, watched or released. It used to count recommended steps only.
 - `stop.bat` waits until everything has really closed, so `start.bat` can be used right after it.
 - Help text of Network Monitoring and Alert Center describes only what the platform does.

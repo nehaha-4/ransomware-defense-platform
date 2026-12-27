@@ -127,6 +127,16 @@ export function selectMissedEvents(events: RiskEvent[], seen: Set<string> | null
   })
 }
 
+/**
+ * The events to add when the page opens. `lastThreshold` is the alert level at the previous opening (null: first run).
+ * After the level was lowered, events between the new and the old level were seen but never listed, so they are added.
+ */
+export function selectCatchUp(events: RiskEvent[], seen: Set<string>, historyIds: Set<string>, threshold: number, lastThreshold: number | null, now = Date.now()): RiskEvent[] {
+  const unseen = new Set(selectMissedEvents(events, lastThreshold == null ? null : seen, historyIds, threshold, now))
+  return selectMissedEvents(events, null, historyIds, threshold, now)
+    .filter(event => unseen.has(event) || (lastThreshold != null && event.risk < lastThreshold))
+}
+
 export function mergeAlerts(incoming: OperatorAlert[], current: OperatorAlert[]): OperatorAlert[] {
   const known = new Set(current.map(item => item.id))
   return [...incoming.filter(item => !known.has(item.id)), ...current]
@@ -237,10 +247,10 @@ export function AlertProvider({ children }: { children: React.ReactNode }) {
             if (!primedRef.current) {
               // First load: threats from while the page was closed go quietly into the alert list (no sound, no pop-up).
               if (!prefs.demoMode) {
-                const firstRun = !readJson<boolean>(CATCH_UP_KEY, false)
-                const missed = selectMissedEvents(risks.items, firstRun ? null : seen, new Set(alertsRef.current.map(item => item.id)), prefs.alertThreshold)
+                const saved = readJson<boolean | number>(CATCH_UP_KEY, false) // `true` was written while the level was 50
+                const missed = selectCatchUp(risks.items, seen, new Set(alertsRef.current.map(item => item.id)), prefs.alertThreshold, saved === false ? null : saved === true ? 50 : saved)
                 if (missed.length) setAlerts(current => mergeAlerts(missed.map(alertFromRiskEvent), current))
-                writeJson(CATCH_UP_KEY, true)
+                writeJson(CATCH_UP_KEY, prefs.alertThreshold)
               }
               risks.items.forEach(item => seen.add(item.id))
               primedRef.current = true

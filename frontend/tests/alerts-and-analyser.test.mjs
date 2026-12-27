@@ -62,3 +62,13 @@ test('analyser: different typed statements give different advice', () => {
   assert.ok(replies.size >= 7, `only ${replies.size} different replies`)
   assert.match(engine.analyzeOffline('xyz').recommended_response, /explain/)
 })
+
+test('after the alert level is lowered, medium findings of the last day are added once', () => {
+  const events = [event('high', '2026-12-27T15:00:00Z', 60), event('medium', '2026-12-27T15:10:00Z', 30), event('low', '2026-12-27T15:20:00Z', 10), event('old', '2026-12-25T15:00:00Z', 30)]
+  const seen = new Set(events.map(e => e.id))
+  const ids = (...args) => ctx.selectCatchUp(events, ...args, NOW).map(e => e.id)
+  assert.deepEqual(ids(seen, new Set(), 25, 50), ['medium'], 'a high alert that was cleared does not come back')
+  assert.deepEqual(ids(seen, new Set(['risk-medium']), 25, 50), [])
+  assert.deepEqual(ids(seen, new Set(), 25, 25), [])
+  assert.deepEqual(ids(seen, new Set(), 25, null), ['high', 'medium'])
+})

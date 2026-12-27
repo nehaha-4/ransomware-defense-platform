@@ -22,7 +22,7 @@ export type Preferences = {
 
 export const DEFAULT_PREFERENCES: Preferences = {
   demoMode: false,
-  alertThreshold: 50,
+  alertThreshold: 25,
   soundEnabled: true,
   desktopNotifications: false,
   toastSeconds: 8,
@@ -59,6 +59,14 @@ export function getPreferences(): Preferences {
       window.localStorage.setItem('rdp-live-default-v26', '1')
       if (cache.demoMode) {
         cache = { ...cache, demoMode: false }
+        window.localStorage.setItem(KEY, JSON.stringify(cache))
+      }
+    }
+    // v2.8.3: MEDIUM findings raise alerts too. Lower the old default of 50 once; it can be raised again in Settings.
+    if (typeof window !== 'undefined' && window.localStorage.getItem('rdp-medium-alerts-v283') !== '1') {
+      window.localStorage.setItem('rdp-medium-alerts-v283', '1')
+      if (cache.alertThreshold === 50) {
+        cache = { ...cache, alertThreshold: DEFAULT_PREFERENCES.alertThreshold }
         window.localStorage.setItem(KEY, JSON.stringify(cache))
       }
     }
