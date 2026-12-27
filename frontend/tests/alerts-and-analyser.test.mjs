@@ -72,3 +72,12 @@ test('after the alert level is lowered, medium findings of the last day are adde
   assert.deepEqual(ids(seen, new Set(), 25, 25), [])
   assert.deepEqual(ids(seen, new Set(), 25, null), ['high', 'medium'])
 })
+
+test('low-risk files are listed for information, once per file', () => {
+  const check = (id, path, risk, minutesAgo) => ({ id, path, name: path, risk, at: NOW / 1000 - minutesAgo * 60, indicators: ['High entropy'], verdict: '' })
+  const notes = page.lowRiskNotes([check('1', 'a.jpg', 5, 30), check('2', 'a.jpg', 5, 10), check('3', 'clean.txt', 0, 1), check('4', 'medium.locked', 35, 1), check('5', 'old.jpg', 5, 2000)], NOW)
+  assert.deepEqual(notes.map(n => n.id), ['low-2'])
+  assert.equal(notes[0].severity, 'low')
+  assert.match(notes[0].message, /a\.jpg: risk 5\/100 \(high entropy\)/)
+  assert.equal(page.lowRiskNotes(Array.from({ length: 90 }, (_, i) => check(`x${i}`, `f${i}`, 5, 1)), NOW).length, 30)
+})

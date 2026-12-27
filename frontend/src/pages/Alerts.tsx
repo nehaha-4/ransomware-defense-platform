@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useAlerts, type OperatorAlert } from '../alerts/AlertContext'
@@ -10,6 +10,7 @@ import PageHeader from '../components/PageHeader'
 import StatusCard from '../components/StatusCard'
 import { useRole } from '../lib/role'
 import { usePreferences } from '../lib/preferences'
+import { getFileChecks, type FileCheck } from '../lib/live'
 import PageGuide from '../components/PageGuide'
 
 const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const
@@ -61,6 +62,37 @@ export function meanAcknowledgeMs(alerts: OperatorAlert[], now = Date.now()): nu
   return times.length ? times.reduce((sum, value) => sum + value, 0) / times.length : null
 }
 
+const LOW_PREFIX = 'low-'
+const LOW_LIMIT = 30
+
+/**
+ * Low-risk notes: files checked in the last 24 hours that had a small warning sign (risk 1 to 24), newest check per file.
+ * They come from the saved file checks and are only listed: no sound, no pop-up, not in the red number, and not in the
+ * alert history, so they can never push a serious alert out of it.
+ */
+export function lowRiskNotes(checks: FileCheck[], now = Date.now()): OperatorAlert[] {
+  const seen = new Set<string>()
+  const notes: OperatorAlert[] = []
+  for (const check of [...checks].sort((a, b) => b.at - a.at)) {
+    const file = check.path ?? check.name
+    if (check.risk < 1 || check.risk >= 25 || now - check.at * 1000 >= 24 * HOUR || seen.has(file)) continue
+    seen.add(file)
+    notes.push({
+      id: `${LOW_PREFIX}${check.id}`,
+      kind: 'risk',
+      severity: 'low',
+      title: 'Low-risk file noted',
+      message: `${check.name}: risk ${check.risk}/100 (${check.indicators.slice(0, 2).join(', ').toLowerCase() || check.verdict}).`,
+      createdAt: new Date(check.at * 1000).toISOString(),
+      risk: check.risk,
+      hostId: 'this computer',
+      acknowledged: false,
+    })
+    if (notes.length >= LOW_LIMIT) break
+  }
+  return notes
+}
+
 function csvEscape(value: unknown): string {
   const text = value == null ? '' : String(value)
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
@@ -86,14 +118,25 @@ export default function Alerts() {
   const [state, setState] = useState<'all' | 'open' | 'acknowledged'>('all')
   const [query, setQuery] = useState('')
 
-  const filtered = useMemo(() => alerts.filter(alert =>
-    (severity === 'all' || alert.severity === severity)
-    && (state === 'all' || (state === 'open' ? !alert.acknowledged : alert.acknowledged))
-    && (!query || `${alert.title} ${alert.message} ${alert.hostId ?? ''}`.toLowerCase().includes(query.toLowerCase()))
-  ), [alerts, severity, state, query])
+  const [low, setLow] = useState<OperatorAlert[]>([])
 
-  const timeline = useMemo(() => buildAlertTimeline(alerts), [alerts, lastCheck])
-  const last24h = alerts.filter(alert => Date.now() - Date.parse(alert.createdAt) < 24 * HOUR)
+  useEffect(() => {
+    let mounted = true
+    const load = () => getFileChecks(200, 'safe').then(result => { if (mounted) setLow(lowRiskNotes(result.items)) }).catch(() => undefined)
+    void load()
+    const timer = window.setInterval(load, 5000)
+    return () => { mounted = false; window.clearInterval(timer) }
+  }, [])
+
+  const listed = useMemo(() => [...alerts, ...low].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)), [alerts, low])
+  const filtered = useMemo(() => listed.filter(alert =>
+    (severity === 'all' || alert.severity === severity)
+    && (state === 'all' || (!alert.id.startsWith(LOW_PREFIX) && (state === 'open' ? !alert.acknowledged : alert.acknowledged)))
+    && (!query || `${alert.title} ${alert.message} ${alert.hostId ?? ''}`.toLowerCase().includes(query.toLowerCase()))
+  ), [listed, severity, state, query])
+
+  const timeline = useMemo(() => buildAlertTimeline(listed), [listed, lastCheck])
+  const last24h = listed.filter(alert => Date.now() - Date.parse(alert.createdAt) < 24 * HOUR)
   const criticalOpen = alerts.filter(alert => alert.severity === 'critical' && !alert.acknowledged).length
   const meanAck = meanAcknowledgeMs(alerts)
 
@@ -101,7 +144,7 @@ export default function Alerts() {
     <div>
       <PageHeader
         title="Alert Center"
-        subtitle={<>Operator alerts raised for new findings with risk ≥ {alertThreshold} and for API connectivity changes. {lastCheck ? `Last check ${new Date(lastCheck).toLocaleTimeString()}.` : ''}</>}
+        subtitle={<>Operator alerts raised for new findings with risk ≥ {alertThreshold} and for API connectivity changes. Risk 1 to 24 is listed as LOW, for information. {lastCheck ? `Last check ${new Date(lastCheck).toLocaleTimeString()}.` : ''}</>}
         actions={<>
           {role === 'admin' ? <button className="btn" onClick={raiseTestAlert}><Icon name="bell" /> Send test alert</button> : null}
           <button className="btn" onClick={() => exportCsv(filtered)} disabled={filtered.length === 0}><Icon name="download" /> Export CSV</button>
@@ -146,7 +189,7 @@ export default function Alerts() {
             {apiOnline === false ? 'Not connected' : 'Live'}
           </span>
           <span>{lastCheck ? `Last checked ${new Date(lastCheck).toLocaleTimeString()}` : 'Checking…'}</span>
-          <span>{alerts.length ? `Newest alert ${formatAgo(alerts[0].createdAt)}` : 'No alerts yet'}</span>
+          <span>{listed.length ? `Newest alert ${formatAgo(listed[0].createdAt)}` : 'No alerts yet'}</span>
           <span>New alerts appear here by themselves.</span>
         </div>
         <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -183,10 +226,10 @@ export default function Alerts() {
                     </td>
                     <td className="py-2.5 pr-3 text-gray-300">{alert.hostId ?? '—'}</td>
                     <td className="py-2.5 pr-3 tabular-nums">{alert.risk ?? '—'}</td>
-                    <td className="py-2.5 pr-3">{alert.acknowledged ? <span className="text-emerald-300 text-xs">Acknowledged</span> : <span className="text-amber-300 text-xs font-semibold">Open</span>}</td>
+                    <td className="py-2.5 pr-3">{alert.id.startsWith(LOW_PREFIX) ? <span className="text-gray-400 text-xs">No action needed</span> : alert.acknowledged ? <span className="text-emerald-300 text-xs">Acknowledged</span> : <span className="text-amber-300 text-xs font-semibold">Open</span>}</td>
                     <td className="py-2.5 whitespace-nowrap text-xs">
                       <div className="flex flex-col items-start gap-1">
-                      {!alert.acknowledged ? <button className="text-sky-300 hover:underline" onClick={() => acknowledge(alert.id)}>Acknowledge</button> : null}
+                      {!alert.acknowledged && !alert.id.startsWith(LOW_PREFIX) ? <button className="text-sky-300 hover:underline" onClick={() => acknowledge(alert.id)}>Acknowledge</button> : null}
                       {alert.riskEventId && !alert.demo ? <Link className="text-sky-300 hover:underline" to={`/detection/${alert.riskEventId}`}>Investigate</Link> : null}
                       </div>
                     </td>
@@ -195,7 +238,7 @@ export default function Alerts() {
               })}
               {filtered.length === 0 ? (
                 <tr><td colSpan={7} className="py-10 text-center text-gray-400">
-                  {alerts.length === 0 ? 'No alerts yet. Alerts appear when a new finding reaches your threshold, or use "Send test alert".' : 'No alerts match these filters.'}
+                  {listed.length === 0 ? 'No alerts yet. Alerts appear when a new finding reaches your threshold, or use "Send test alert".' : 'No alerts match these filters.'}
                 </td></tr>
               ) : null}
             </tbody>
